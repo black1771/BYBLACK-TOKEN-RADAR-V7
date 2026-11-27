@@ -314,3 +314,21 @@ select:focus-visible {
   justify-content: space-between;
   padding: 0.25rem 0;
 }
+
+.review-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+}
+.review-metrics > div {
+  border: 1px solid #203442;
+  border-radius: 0.5rem;
+  padding: 0.55rem;
+}
+.review-metrics dt { font-size: 0.75rem; color: var(--muted); }
+.review-metrics dd { margin: 0.25rem 0 0; font-weight: 600; }
+
+@media (max-width: 420px) {
+  .review-metrics { grid-template-columns: 1fr; }
+}

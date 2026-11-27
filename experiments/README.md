@@ -19,3 +19,13 @@ node experiments/stage3.ts .makefun-kit/token-radar-01-kit/input/snapshot.json >
 Sabit V7 formülü, TVL kaldıraç ağırlığı, TVL yakınlığına göre kategori emsali ağırlığı, daha güçlü kategori küçültmesi ve çiftler arası medyan eğimle karşılaştırılır. Lending ve Canonical Bridge ikinci aşama çıktılarından seçildi. Bu nedenle aynı snapshot üzerindeki dış kat sonuçları keşif amaçlıdır. Dış katlardaki emsaller kendi katlarının eğitimine, ölçek tahminine ve aralık kalibrasyonuna girmez.
 
 Kalibrasyon, eğitim emsallerinin iç çapraz doğrulama artıklarından kategori ölçeğini ve yüzde 80 hedefi için sonlu örneklem sıra istatistiğini çıkarır. Kapsama, ortalama log genişliği ve aralık skoru dış katlarda ölçülür. Çapraz doğrulanmış bu yordamın sonlu örneklem kapsam garantisi varsayılmaz. İki stres testinde model formülü sabit tutularak yeniden fit edilir, böylece aday seçiminin etkisi karşılaştırmaya karışmaz.
+
+## Dördüncü aşama
+
+```sh
+node experiments/stage4.ts .makefun-kit/token-radar-01-kit/input/snapshot.json
+node --test v7/*.test.ts
+node v7/package-check.ts .makefun-kit/token-radar-01-kit/input/snapshot.json .runs/stage4/package
+```
+
+Lending ve Canonical Bridge adayları, V7’nin log-tahminine iç kat artıklarından kısmi havuzlanmış kategori düzeltmesi ekler. İkinci ve üçüncü aday, sırasıyla TVL eğimini ve ortak zincirli emsalleri dikkate alır. Nihai düzeltme en çok 2× veya ½× olabilir. Bağımsız değerlendirmede her dış katın adayı kendi iç katlarından seçilir. Aynı snapshot önceki deneylerde de kullanıldığından, bu dış katlar yeni ve bağımsız bir veri kaynağı oluşturmaz.

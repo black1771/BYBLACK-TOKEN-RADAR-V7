@@ -59,7 +59,7 @@
   }
 
   function rows() {
-    if (state.tab === 'live') return query.filter(DATA.live, { ...state, scope: 'all' });
+    if (state.tab === 'live') return query.filter(DATA.live, { ...state, scope: 'all', review: 'all' });
     return query.filter(DATA.rows, state);
   }
 
@@ -118,6 +118,13 @@
     var scope = optionField('scope', 'Coverage', 'scope', [
       ['all', 'All protocols'], ['watchlist', 'Watchlist'], ['early', 'Early radar']
     ]);
+    var thresholds = DATA.review_thresholds;
+    var review = optionField('review', 'Review flags', 'review', [
+      ['all', 'All assessments'],
+      ['elevated_risk', 'Risk score ≥ ' + thresholds.elevatedRisk],
+      ['limited_category_peers', 'Fewer than ' + thresholds.minimumCategoryPeers + ' category peers'],
+      ['incomplete_snapshot', 'Missing snapshot signals']
+    ]);
     var tabs = [['pre-token', 'Pre-token'], ['live', 'Live token']].map(function ([tab, label]) {
       return el('button', {
         type: 'button', 'aria-pressed': String(state.tab === tab), 'data-tab': tab, text: label,
@@ -128,7 +135,7 @@
       field('q', 'Search', search),
       optionField('category', 'Category', 'category', [['all', 'All categories']].concat(categories.map(function (c) { return [c, c]; }))),
       optionField('chain', 'Chain', 'chain', [['all', 'All chains']].concat(chains.map(function (c) { return [c, c]; }))),
-      scope,
+      scope, review,
       el('div', { class: 'field' }, el('span', { class: 'sub', text: 'Token status' }), el('div', { class: 'tabs' }, tabs)),
       el('span', { class: 'count', id: 'result-count', role: 'status' })
     );
@@ -155,8 +162,8 @@
       return el('div', { class: 'panel' }, el('div', { class: 'empty' },
         el('h2', { text: 'No protocol matches that filter' }),
         el('p', { text: 'Clear the search or pick another category to see the board again.' }),
-        el('button', { class: 'button primary', type: 'button', text: 'Clear filters', onclick: function () { state.q = ''; state.category = state.chain = state.scope = 'all';
-          ['q', 'category', 'chain', 'scope'].forEach(function (id) {
+        el('button', { class: 'button primary', type: 'button', text: 'Clear filters', onclick: function () { state.q = ''; state.category = state.chain = state.scope = state.review = 'all';
+          ['q', 'category', 'chain', 'scope', 'review'].forEach(function (id) {
             document.getElementById(id).value = id === 'q' ? '' : 'all';
           });
           update();
@@ -187,7 +194,7 @@
           el('span', { class: 'num', text: fmtUsd(r.implied_value_usd) }),
           el('small', { class: 'sub value-range', text: fmtUsd(r.bear_value_usd) + ' – ' + fmtUsd(r.bull_value_usd) })
         )),
-        el('td', { class: 'num' }, el('span', { class: 'risk-score' + (r.evidence.risk_score >= 40 ? ' risk-elevated' : ''), text: String(r.evidence.risk_score) })),
+        el('td', { class: 'num' }, el('span', { class: 'risk-score' + (r.review.elevated_risk ? ' risk-elevated' : ''), text: String(r.evidence.risk_score) })),
         el('td', { class: 'num', text: String(r.evidence.confidence_score) }),
         el('td', null, el('span', { class: 'status', text: r.watchlist ? 'Watchlist' : 'Early radar' }))
       );
@@ -215,7 +222,8 @@
   }
 
   function liveTable() {
-    var list = rows();
+    var keys = ['name', 'tvl', 'growth', 'market-cap'];
+    var list = keys.includes(state.sort) ? query.sort(rows(), state.sort, state.dir) : rows();
     if (!list.length) {
       return el('div', { class: 'panel empty' }, el('p', { text: 'No live-token protocols match these filters.' }));
     }
@@ -234,8 +242,7 @@
       el('div', { class: 'table-wrap' },
         el('table', null,
           el('caption', { class: 'sub', text: 'Token live: these protocols already trade, so their market cap is a fact, not a model. They are set aside from the pre-token ranking.' }),
-          el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Status' }), el('th', { scope: 'col', text: 'Protocol' }), el('th', { scope: 'col', text: 'TVL' }), el('th', { scope: 'col', text: '7d' }), el('th', { scope: 'col', text: 'Market cap' }), sortHeader('risk', 'Risk / 100'),
-            sortHeader('confidence', 'Evidence / 100'),
+          el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Status' }), sortHeader('name', 'Protocol'), sortHeader('tvl', 'TVL'), sortHeader('growth', '7d'), sortHeader('market-cap', 'Market cap'),
             el('th', { scope: 'col', text: 'Coverage' }))),
           tbody
         )
@@ -280,6 +287,7 @@
     writeHash();
     dialog.textContent = '';
     var steps = row.farm_steps;
+    var categoryValidation = DATA.category_validation.find(function (entry) { return entry.category === row.category; });
     dialog.appendChild(el('div', { class: 'detail-head' },
       el('div', null,
         el('span', { class: 'brand-name', text: 'Rank ' + row.rank + ' of ' + DATA.board_size }),
@@ -307,7 +315,16 @@
         scenario('Upper estimate', row.bull_value_usd)
       ),
       el('p', { class: 'sub', text: 'Range method: ' + row.valuation.interval_method + '. Launch outcome coverage is unknown.' }),
+      categoryValidation ? el('p', { class: 'sub', text: 'Held-out live category peers: ' + categoryValidation.count
+        + ' · range coverage ' + Math.round(100 * categoryValidation.range_coverage)
+        + '% · median log error ' + categoryValidation.median_absolute_log_error.toFixed(3) + '.' }) : null,
       el('h3', { text: 'Risk indicators' }),
+      el('p', { class: 'sub', text: 'Scenario downside is the gap from the point estimate to the lower estimate. It describes valuation uncertainty.' }),
+      el('dl', { class: 'review-metrics' },
+        el('div', null, el('dt', { text: 'Scenario downside' }), el('dd', { text: Math.round(row.review.downside_percent) + '%' })),
+        el('div', null, el('dt', { text: 'Upper / point' }), el('dd', { text: row.review.upside_multiple.toFixed(1) + '×' })),
+        el('div', null, el('dt', { text: 'Snapshot signals available' }), el('dd', { text: row.review.observed_field_count + '/' + row.review.observed_field_total }))
+      ),
       el('ul', { class: 'indicator-list' }, row.risk_indicators.map(function (indicator) {
         var value = indicator.value === null ? 'Unavailable in snapshot'
           : indicator.unit === 'usd' ? fmtUsd(indicator.value)
@@ -353,6 +370,7 @@
     results.textContent = '';
     var live = state.tab === 'live';
     document.getElementById('scope').disabled = live;
+    document.getElementById('review').disabled = live;
     document.getElementById('result-count').textContent = rows().length + ' protocols';
     shell.querySelectorAll('[data-tab]').forEach(function (tab) {
       tab.setAttribute('aria-pressed', String(tab.getAttribute('data-tab') === state.tab));
