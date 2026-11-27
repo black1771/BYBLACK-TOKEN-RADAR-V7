@@ -147,7 +147,17 @@ function range(errors: number[]): [number, number] {
   return [Math.min(0, quantile(errors, 0.1)), Math.max(0, quantile(errors, 0.9))];
 }
 
-export function validate(snapshot: Snapshot) {
+export interface HeldOutPeer {
+  slug: string;
+  category: string | null;
+  fold: number;
+  model: Candidate;
+  logError: number;
+  referenceLogError: number;
+  covered: boolean;
+}
+
+export function validate(snapshot: Snapshot, onHeldOutPeer?: (result: HeldOutPeer) => void) {
   const ordered = snapshot.protocols.filter(eligible)
     .sort((a, b) => a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0);
   const groups = families(ordered);
@@ -175,8 +185,14 @@ export function validate(snapshot: Snapshot) {
     for (const row of test) {
       const error = Math.log(row.mcap_usd) - Math.log(predict(row));
       nestedErrors.push(Math.abs(error));
-      nestedReferenceErrors.push(Math.abs(Math.log(row.mcap_usd) - Math.log(reference(row))));
-      if (error >= low && error <= high) covered++;
+      const referenceError = Math.log(row.mcap_usd) - Math.log(reference(row));
+      nestedReferenceErrors.push(Math.abs(referenceError));
+      const inRange = error >= low && error <= high;
+      if (inRange) covered++;
+      onHeldOutPeer?.({
+        slug: row.slug, category: row.category, fold, model: chosen.model,
+        logError: error, referenceLogError: referenceError, covered: inRange,
+      });
     }
   }
   return {
