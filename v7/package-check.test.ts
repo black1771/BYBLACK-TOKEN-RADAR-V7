@@ -78,3 +78,25 @@ test('rejects prohibited external assets and missing watchlist rows', t => {
   writeFileSync(join(output, 'board.json'), JSON.stringify({ rows }));
   assert.throws(() => checkPackage(input, output), /missing watchlist/);
 });
+
+test('rejects invalid capture dimensions and incomplete dashboard assets', t => {
+  const { work, input, output } = fixture();
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const screenshot = join(output, 'screenshots', '1-board.png');
+  const original = readFileSync(screenshot);
+  const tooSmall = Buffer.from(original);
+  tooSmall.writeUInt32BE(799, 20);
+  writeFileSync(screenshot, tooSmall);
+  assert.throws(() => checkPackage(input, output), /unsupported dimensions/);
+  writeFileSync(screenshot, original);
+  rmSync(join(output, 'dashboard', 'query.js'));
+  assert.throws(() => checkPackage(input, output), /missing dashboard asset query\.js/);
+});
+
+test('rejects a risk summary that disagrees with its valuation bound', t => {
+  const { work, input, output, radar } = fixture();
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  radar.rows[0]!.review.downside_percent += 1;
+  writeFileSync(join(output, 'data.js'), dataScript(radar));
+  assert.throws(() => checkPackage(input, output), { name: 'AssertionError' });
+});
