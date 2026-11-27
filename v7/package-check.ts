@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { boardIssue, parseSnapshot, type BoardRow, type Snapshot } from '../anchored/lib/model.ts';
 import { buildDossier } from '../vendor/makefun-board.ts';
 
@@ -72,15 +73,23 @@ function checkRenderedData(root: string, board: BoardRow[], snapshot: Snapshot) 
   }
 }
 
-const [input, output] = process.argv.slice(2);
-if (!input || !output) throw new Error('Usage: node v7/package-check.ts <snapshot.json> <output-directory>');
-const snapshot = parseSnapshot(readFileSync(input, 'utf8'));
-const boardFile = readFileSync(join(output, 'board.json'));
-assert.ok(boardFile.length <= maxBoardBytes);
-const { rows } = JSON.parse(boardFile.toString('utf8')) as { rows: BoardRow[] };
-assert.equal(boardIssue(rows, snapshot), null);
-checkDashboard(output);
-checkRenderedData(output, rows, snapshot);
-checkImages(join(output, 'screenshots'));
-assert.deepEqual(readFileSync(join(output, 'dossier.json')), Buffer.from(buildDossier(output, { text_max_bytes: 65536 })));
-console.log('Local package checks passed for ' + rows.length + ' ranked rows.');
+export function checkPackage(input: string, output: string): number {
+  const snapshot = parseSnapshot(readFileSync(input, 'utf8'));
+  const boardFile = readFileSync(join(output, 'board.json'));
+  assert.ok(boardFile.length <= maxBoardBytes);
+  const parsed: unknown = JSON.parse(boardFile.toString('utf8'));
+  assert.ok(parsed && typeof parsed === 'object' && 'rows' in parsed && Array.isArray(parsed.rows));
+  const rows = parsed.rows as BoardRow[];
+  assert.equal(boardIssue(rows, snapshot), null);
+  checkDashboard(output);
+  checkRenderedData(output, rows, snapshot);
+  checkImages(join(output, 'screenshots'));
+  assert.deepEqual(readFileSync(join(output, 'dossier.json')), Buffer.from(buildDossier(output, { text_max_bytes: 65536 })));
+  return rows.length;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const [input, output] = process.argv.slice(2);
+  if (!input || !output) throw new Error('Usage: node v7/package-check.ts <snapshot.json> <output-directory>');
+  console.log('Local package checks passed for ' + checkPackage(input, output) + ' ranked rows.');
+}
