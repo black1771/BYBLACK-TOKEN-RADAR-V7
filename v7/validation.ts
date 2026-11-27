@@ -4,7 +4,7 @@ import { ageDays, impliedValue, MODEL, type Snapshot, type SnapshotProtocol } fr
 const candidates = ['reference', 'global-multiple', 'robust-size', 'robust-size-momentum', 'robust-size-momentum-age'] as const;
 type Candidate = typeof candidates[number];
 type Predict = (row: SnapshotProtocol) => number;
-type Peer = SnapshotProtocol & { mcap_usd: number };
+export type Peer = SnapshotProtocol & { mcap_usd: number };
 const FOLDS = 5;
 const MIN_FAMILIES = 25;
 
@@ -14,14 +14,14 @@ export function quantile(values: number[], fraction: number): number {
   return sorted[Math.floor(index)]! + (index % 1) * (sorted[Math.ceil(index)]! - sorted[Math.floor(index)]!);
 }
 
-function eligible(row: SnapshotProtocol): row is Peer {
+export function eligible(row: SnapshotProtocol): row is Peer {
   return row.tvl_usd >= 5_000_000 && row.mcap_usd !== null && row.mcap_usd > 0
     && Boolean(row.gecko_id || row.symbol) && row.category !== 'CEX'
     && !/\b(wrapped|staked|restaked)\b/i.test(row.name);
 }
 
 // Group known shared token IDs and common version suffixes transitively.
-function families(rows: Peer[]): Peer[][] {
+export function families(rows: Peer[]): Peer[][] {
   const parents = rows.map((_, i) => i);
   function root(i: number): number {
     while (parents[i] !== i) {
@@ -51,18 +51,36 @@ function families(rows: Peer[]): Peer[][] {
   return [...groups.values()];
 }
 
-function robustSize(rows: Peer[]): Predict {
+export type RobustVariant = 'baseline' | 'leverage' | 'local-peers' | 'strong-shrink' | 'median-slope';
+
+function robustSize(rows: Peer[], variant: RobustVariant): Predict {
   const center = quantile(rows.map(row => Math.log(row.tvl_usd)), 0.5);
   const observations = rows.map(row => ({ x: Math.log(row.tvl_usd) - center, y: Math.log(row.mcap_usd) }));
+  const leverageLimit = Math.max(0.5, quantile(observations.map(point => Math.abs(point.x)), 0.9));
   let intercept = quantile(observations.map(point => point.y), 0.5);
   let slope = 0.5;
-  for (let iteration = 0; iteration < 12; iteration++) {
+  if (variant === 'median-slope') {
+    const slopes: number[] = [];
+    for (const [i, a] of observations.entries()) {
+      for (let j = i + 1; j < observations.length; j++) {
+        const b = observations[j]!;
+        const dx = b.x - a.x;
+        if (Math.abs(dx) > 1e-9) slopes.push((b.y - a.y) / dx);
+      }
+    }
+    if (slopes.length) slope = Math.max(0, Math.min(1.5, quantile(slopes, 0.5)));
+    intercept = quantile(observations.map(({ x, y }) => y - slope * x), 0.5);
+  }
+  const iterations = variant === 'median-slope' ? 0 : 12;
+  for (let iteration = 0; iteration < iterations; iteration++) {
     const residuals = observations.map(({ x, y }) => y - intercept - slope * x);
     const median = quantile(residuals, 0.5);
     const scale = Math.max(0.1, 1.4826 * quantile(residuals.map(value => Math.abs(value - median)), 0.5));
     let total = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
     observations.forEach(({ x, y }, i) => {
-      const weight = Math.min(1, 1.345 * scale / Math.max(1e-9, Math.abs(residuals[i]!)));
+      const residualWeight = Math.min(1, 1.345 * scale / Math.max(1e-9, Math.abs(residuals[i]!)));
+      const leverageWeight = variant === 'baseline' ? 1 : Math.min(1, leverageLimit / Math.max(1e-9, Math.abs(x))) ** 2;
+      const weight = residualWeight * leverageWeight;
       total += weight;
       sx += weight * x;
       sy += weight * y;
@@ -73,22 +91,41 @@ function robustSize(rows: Peer[]): Predict {
     if (variance > 1e-9) slope = Math.max(0, Math.min(1.5, (sxy - sx * sy / total) / variance));
     intercept = (sy - slope * sx) / total;
   }
-  const offsets = new Map<string, number[]>();
+  const offsets = new Map<string, { x: number; residual: number }[]>();
   rows.forEach((row, i) => {
     if (!row.category) return;
     const values = offsets.get(row.category) ?? [];
     const { x, y } = observations[i]!;
-    values.push(y - intercept - slope * x);
+    values.push({ x, residual: y - intercept - slope * x });
     offsets.set(row.category, values);
   });
   const adjustments = new Map([...offsets].map(([category, values]) => [
-    category, quantile(values, 0.5) * values.length / (values.length + 8),
+    category, quantile(values.map(point => point.residual), 0.5) * values.length / (values.length + 8),
   ]));
-  return row => Math.exp(intercept + slope * (Math.log(row.tvl_usd) - center)
-    + (adjustments.get(row.category ?? '') ?? 0));
+  return row => {
+    const x = Math.log(row.tvl_usd) - center;
+    const category = row.category ?? '';
+    const target = category === 'Lending' || category === 'Canonical Bridge';
+    let offset = adjustments.get(category) ?? 0;
+    if (target && variant === 'strong-shrink') {
+      const n = offsets.get(category)?.length ?? 0;
+      offset *= (n + 8) / (n + 16);
+    }
+    if (target && variant === 'local-peers') {
+      const peers = (offsets.get(category) ?? []).map(point => ({
+        residual: point.residual,
+        weight: Math.exp(-Math.abs(point.x - x)),
+      })).sort((a, b) => a.residual - b.residual);
+      const total = peers.reduce((sum, point) => sum + point.weight, 0);
+      let cumulative = 0;
+      const median = peers.find(point => (cumulative += point.weight) >= total / 2);
+      offset = median ? median.residual * total / (total + 4) : 0;
+    }
+    return Math.exp(intercept + slope * x + offset);
+  };
 }
 
-function fit(id: Candidate, rows: Peer[], asOf: string): Predict {
+export function fit(id: Candidate, rows: Peer[], asOf: string, variant: RobustVariant = 'baseline'): Predict {
   const comparables = buildComparables(rows, MODEL.base_multiple);
   if (id === 'reference') {
     return row => {
@@ -100,7 +137,7 @@ function fit(id: Candidate, rows: Peer[], asOf: string): Predict {
     const multiple = comparables(null).market.median;
     return row => row.tvl_usd * multiple;
   }
-  const predict = robustSize(rows);
+  const predict = robustSize(rows, variant);
   if (id === 'robust-size') return predict;
   return row => {
     const momentum = 1 + Math.max(-60, Math.min(120, row.change_7d ?? 0)) * 0.002;

@@ -9,3 +9,13 @@ node experiments/stage2.ts .makefun-kit/token-radar-01-kit/input/snapshot.json >
 Kategori tablosu medyan mutlak log hatasını, işaretli log hatasını ve aralık kapsamını dış katlarda ölçer. İşaretli hata `ln(gözlenen / tahmin)` olarak hesaplanır. Özellikle az sayıda emsali olan kategorilerde sonuçlar betimleyicidir. Hedef, aynı tarihteki canlı emsal piyasa değeridir.
 
 Stres senaryoları her değişimde model seçimi dahil tüm V7 akışını yeniden çalıştırır. Piyasa değeri ve TVL uç değerleri yalnızca canlı emsallere uygulanır. Yaş ve momentum eksikliği senaryolarında girdi ilgili tüm satırlardan kaldırılır. Her senaryoda aday evreninin aynı kaldığı ve board doğrulamasının geçtiği kontrol edilir. Spearman katsayısı, ilk 10 örtüşmesi ve sıra kaymaları bozulmamış V7’ye göre hesaplanır.
+
+## Üçüncü aşama
+
+```sh
+node experiments/stage3.ts .makefun-kit/token-radar-01-kit/input/snapshot.json > .runs/stage3/experiment.json
+```
+
+Sabit V7 formülü, TVL kaldıraç ağırlığı, TVL yakınlığına göre kategori emsali ağırlığı, daha güçlü kategori küçültmesi ve çiftler arası medyan eğimle karşılaştırılır. Lending ve Canonical Bridge ikinci aşama çıktılarından seçildi. Bu nedenle aynı snapshot üzerindeki dış kat sonuçları keşif amaçlıdır. Dış katlardaki emsaller kendi katlarının eğitimine, ölçek tahminine ve aralık kalibrasyonuna girmez.
+
+Kalibrasyon, eğitim emsallerinin iç çapraz doğrulama artıklarından kategori ölçeğini ve yüzde 80 hedefi için sonlu örneklem sıra istatistiğini çıkarır. Kapsama, ortalama log genişliği ve aralık skoru dış katlarda ölçülür. Çapraz doğrulanmış bu yordamın sonlu örneklem kapsam garantisi varsayılmaz. İki stres testinde model formülü sabit tutularak yeniden fit edilir, böylece aday seçiminin etkisi karşılaştırmaya karışmaz.
