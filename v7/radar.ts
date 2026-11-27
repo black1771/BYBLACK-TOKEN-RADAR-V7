@@ -1,5 +1,7 @@
 import { buildRadar, radarRow, type Snapshot } from '../anchored/lib/model.ts';
-import { quantile, validate, type HeldOutPeer } from './validation.ts';
+import { eligible, quantile, validate, type HeldOutPeer } from './validation.ts';
+import { discoveryLedger } from './discovery.ts';
+import { farmPlan } from './farm.ts';
 import { reviewSignals, reviewThresholds } from './risk.ts';
 
 const MAX_VALUE = 100_000_000_000_000;
@@ -20,6 +22,14 @@ export function buildV7(snapshot: Snapshot) {
     median_absolute_log_error: quantile(observed.map(peer => Math.abs(peer.logError)), 0.5),
     range_coverage: observed.filter(peer => peer.covered).length / observed.length,
   }));
+  const peers = snapshot.protocols.filter(eligible);
+  const peerTvls = peers.map(peer => peer.tvl_usd);
+  const peerMin = peers.length ? Math.min(...peerTvls) : null;
+  const peerMax = peers.length ? Math.max(...peerTvls) : null;
+  const counts = new Map<string, number>();
+  for (const peer of peers) {
+    if (peer.category) counts.set(peer.category, (counts.get(peer.category) ?? 0) + 1);
+  }
   const board = reference.board.map(row => {
     const value = report.selected === 'reference' ? row.implied_value_usd : dollars(predict(row));
     const legacy = radarRow(row);
@@ -35,8 +45,24 @@ export function buildV7(snapshot: Snapshot) {
       { label: 'Trading volume', value: null, unit: 'usd' },
       { label: 'Realized volatility', value: null, unit: 'percent' },
     ];
+    const plan = farmPlan(row);
+    const peerCount = counts.get(row.category ?? '') ?? 0;
+    const outsidePeerRange = peerMin !== null && peerMax !== null && (row.tvl_usd < peerMin || row.tvl_usd > peerMax);
+    const reliability = peerCount < 3 ? 'Limited category evidence' : outsidePeerRange ? 'Outside market peer TVL range' : 'Category peers available';
     return {
       ...row,
+      farm_steps: plan.steps,
+      farm: plan,
+      model_evidence: {
+        ...predict.explain(row),
+        category_peers: peerCount,
+        market_peers: peers.length,
+        market_peer_tvl_min: peerMin,
+        market_peer_tvl_max: peerMax,
+        outside_market_peer_tvl: outsidePeerRange,
+        reliability,
+        launch_probability: null,
+      },
       evidence: {
         ...row.evidence,
         risk_factors: row.evidence.risk_factors.map(factor =>
@@ -60,6 +86,8 @@ export function buildV7(snapshot: Snapshot) {
   const radar = {
     ...reference.radar,
     model_version: 'byblack-v7',
+    edition: 'Final Elite',
+    discovery: discoveryLedger(snapshot, board),
     validation: report,
     category_validation: categoryValidation,
     review_thresholds: reviewThresholds,
@@ -70,6 +98,8 @@ export function buildV7(snapshot: Snapshot) {
       valuation: row.valuation,
       risk_indicators: row.risk_indicators,
       review: row.review,
+      farm: row.farm,
+      model_evidence: row.model_evidence,
     })),
   };
   return { board, radar };

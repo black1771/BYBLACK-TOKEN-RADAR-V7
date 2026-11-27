@@ -3,7 +3,18 @@ import { ageDays, impliedValue, MODEL, type Snapshot, type SnapshotProtocol } fr
 
 const candidates = ['reference', 'global-multiple', 'robust-size', 'robust-size-momentum', 'robust-size-momentum-age'] as const;
 type Candidate = typeof candidates[number];
-type Predict = (row: SnapshotProtocol) => number;
+interface Contribution {
+  size_value: number;
+  category_multiplier: number;
+  momentum_multiplier: number;
+  age_multiplier: number;
+  size_exponent: number;
+}
+type Predict = ((row: SnapshotProtocol) => number) & { explain: (row: SnapshotProtocol) => Contribution };
+
+function withExplanation(predict: (row: SnapshotProtocol) => number, explain: Predict['explain']): Predict {
+  return Object.assign(predict, { explain });
+}
 export type Peer = SnapshotProtocol & { mcap_usd: number };
 const FOLDS = 5;
 const MIN_FAMILIES = 25;
@@ -102,8 +113,7 @@ function robustSize(rows: Peer[], variant: RobustVariant): Predict {
   const adjustments = new Map([...offsets].map(([category, values]) => [
     category, quantile(values.map(point => point.residual), 0.5) * values.length / (values.length + 8),
   ]));
-  return row => {
-    const x = Math.log(row.tvl_usd) - center;
+  const offsetFor = (row: SnapshotProtocol, x: number) => {
     const category = row.category ?? '';
     const target = category === 'Lending' || category === 'Canonical Bridge';
     let offset = adjustments.get(category) ?? 0;
@@ -121,32 +131,60 @@ function robustSize(rows: Peer[], variant: RobustVariant): Predict {
       const median = peers.find(point => (cumulative += point.weight) >= total / 2);
       offset = median ? median.residual * total / (total + 4) : 0;
     }
-    return Math.exp(intercept + slope * x + offset);
+    return offset;
   };
+  return withExplanation(row => {
+    const x = Math.log(row.tvl_usd) - center;
+    return Math.exp(intercept + slope * x + offsetFor(row, x));
+  }, row => {
+    const x = Math.log(row.tvl_usd) - center;
+    return {
+      size_value: Math.exp(intercept + slope * x),
+      category_multiplier: Math.exp(offsetFor(row, x)),
+      momentum_multiplier: 1,
+      age_multiplier: 1,
+      size_exponent: slope,
+    };
+  });
 }
 
 export function fit(id: Candidate, rows: Peer[], asOf: string, variant: RobustVariant = 'baseline'): Predict {
   const comparables = buildComparables(rows, MODEL.base_multiple);
   if (id === 'reference') {
-    return row => {
+    const factors = (row: SnapshotProtocol) => {
       const evidence = assessEvidence(row, null, comparables(row.category));
-      return impliedValue(row, asOf, { ...MODEL, base_multiple: evidence.multiple }).implied;
+      const result = impliedValue(row, asOf, { ...MODEL, base_multiple: evidence.multiple });
+      return { result, market: comparables(null).market.median, multiple: evidence.multiple };
     };
+    return withExplanation(row => factors(row).result.implied, row => {
+      const { result, market, multiple } = factors(row);
+      return {
+        size_value: row.tvl_usd * market, category_multiplier: multiple / market,
+        momentum_multiplier: result.growthMult, age_multiplier: result.maturityMult, size_exponent: 1,
+      };
+    });
   }
   if (id === 'global-multiple' || !rows.length) {
     const multiple = comparables(null).market.median;
-    return row => row.tvl_usd * multiple;
+    return withExplanation(row => row.tvl_usd * multiple, row => ({
+      size_value: row.tvl_usd * multiple, category_multiplier: 1,
+      momentum_multiplier: 1, age_multiplier: 1, size_exponent: 1,
+    }));
   }
   const predict = robustSize(rows, variant);
   if (id === 'robust-size') return predict;
-  return row => {
+  const adjustments = (row: SnapshotProtocol) => {
     const momentum = 1 + Math.max(-60, Math.min(120, row.change_7d ?? 0)) * 0.002;
     const age = ageDays(asOf, row.listed_at);
     const maturity = id === 'robust-size-momentum-age' && age !== null
       ? 0.9 + 0.2 * Math.min(age, 1095) / 1095
       : 1;
-    return predict(row) * momentum * maturity;
+    return { momentum_multiplier: momentum, age_multiplier: maturity };
   };
+  return withExplanation(row => {
+    const { momentum_multiplier, age_multiplier } = adjustments(row);
+    return predict(row) * momentum_multiplier * age_multiplier;
+  }, row => ({ ...predict.explain(row), ...adjustments(row) }));
 }
 
 function residuals(id: Candidate, groups: Peer[][], asOf: string): number[] {

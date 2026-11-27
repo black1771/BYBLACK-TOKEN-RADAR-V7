@@ -43,7 +43,7 @@ function dashboardAssets(): string[] {
   const files = readdirSync(directory, { withFileTypes: true })
     .filter((entry) => entry.isFile() && /\.(html|css|js)$/.test(entry.name))
     .map((entry) => entry.name).sort();
-  const required = ['index.html', 'app.css', 'app.js', 'query.js'];
+  const required = ['index.html', 'app.css', 'app.js', 'query.js', 'elite.js', 'scenario.js'];
   const missing = required.filter((file) => !files.includes(file));
   if (missing.length) throw new Error(`dashboard files missing: ${missing.join(', ')}`);
   return files;

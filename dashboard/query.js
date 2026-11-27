@@ -2,6 +2,7 @@
   'use strict';
 
   const sortable = new Set(['rank', 'name', 'tvl', 'growth', 'age', 'risk', 'confidence', 'implied', 'market-cap']);
+  const views = new Set(['radar', 'discovery', 'compare']);
   const scopes = new Set(['all', 'watchlist', 'early']);
 
   const reviews = new Set(['all', 'elevated_risk', 'limited_category_peers', 'incomplete_snapshot']);
@@ -10,8 +11,10 @@
     const params = new URLSearchParams(hash.replace(/^#/, ''));
     const sort = params.get('sort');
     const scope = params.get('scope');
+    const view = params.get('view');
     const review = params.get('review');
     return {
+      view: views.has(view) ? view : 'radar',
       q: params.get('q') || '',
       category: params.get('category') || 'all',
       chain: params.get('chain') || 'all',
@@ -26,6 +29,7 @@
 
   function write(state) {
     const params = new URLSearchParams();
+    if (views.has(state.view) && state.view !== 'radar') params.set('view', state.view);
     if (state.q) params.set('q', state.q);
     if (state.category !== 'all') params.set('category', state.category);
     if (state.chain !== 'all') params.set('chain', state.chain);

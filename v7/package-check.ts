@@ -41,7 +41,7 @@ function checkImages(directory: string) {
 function checkDashboard(root: string) {
   const directory = join(root, 'dashboard');
   const files = readdirSync(directory);
-  for (const name of ['index.html', 'app.css', 'app.js', 'query.js']) {
+  for (const name of ['index.html', 'app.css', 'app.js', 'query.js', 'elite.js', 'scenario.js']) {
     assert.ok(files.includes(name), 'missing dashboard asset ' + name);
   }
   for (const name of files) {

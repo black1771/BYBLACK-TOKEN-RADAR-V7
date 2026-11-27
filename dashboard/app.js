@@ -6,7 +6,7 @@
 
   var DATA = window.RADAR;
   var app = document.getElementById('board');
-  if (!DATA || !window.RadarQuery) {
+  if (!DATA || !window.RadarQuery || !window.RadarElite || !window.RadarScenario) {
     app.textContent = 'Dashboard data is unavailable. Generate the output with main.ts and open dashboard/index.html from that output folder.';
     app.setAttribute('aria-busy', 'false');
     return;
@@ -85,28 +85,41 @@
 
   function header() {
     return el('header', { class: 'top' },
-      el('div', { class: 'brand' }, el('span', { class: 'mark' }), el('span', { class: 'brand-name', text: 'BYBLACK Token Radar V7' })),
+      el('div', { class: 'brand' }, el('span', { class: 'mark' }), el('span', { class: 'brand-name', text: 'BYBLACK / TOKEN RADAR' })),
       el('div', { class: 'top-meta' },
         el('span', { text: 'Snapshot ' + DATA.as_of }),
         el('span', { text: 'DefiLlama protocol index' }),
-        el('span', { text: DATA.model_version + ' model' })
+        el('span', { text: DATA.edition })
       )
     );
   }
 
   function lede() {
-    return el('section', { class: 'lede' },
+    var top = DATA.rows[0];
+    return el('section', { class: 'lede elite-lede' },
       el('div', null,
-        el('h1', { text: DATA.watchlist_size + ' watchlist protocols, ranked by implied value' }),
-        el('p', { text: 'Covers the sealed $' + Math.round(DATA.floor_usd / 1e6) + 'M TVL watchlist and ' + DATA.early_size + ' early candidates. Rankings estimate conditional token value using the recorded snapshot.' })
+        el('p', { class: 'eyebrow', text: DATA.edition }),
+        el('h1', { text: 'Token Launch Radar' }),
+        el('p', { text: 'Explore conditional launch values and compare what it would cost to investigate a farm opportunity.' })
       ),
-      el('div', { class: 'facts' },
-        el('div', { class: 'fact' }, el('span', { text: 'Watchlist covered' }), el('b', { text: DATA.watchlist_size + ' / ' + DATA.watchlist_size })),
-        el('div', { class: 'fact' }, el('span', { text: 'Pre-token rows scored' }), el('b', { text: String(DATA.board_size) })),
-        el('div', { class: 'fact' }, el('span', { text: 'Early rows below the floor' }), el('b', { text: String(DATA.early_size) })),
-        el('div', { class: 'fact' }, el('span', { text: 'Live-token protocols set aside' }), el('b', { text: String(DATA.live_size) }))
+      el('div', { class: 'hero-stats' },
+        metric('Watchlist covered', DATA.watchlist_size + ' / ' + DATA.watchlist_size),
+        metric('Ranked candidates', DATA.board_size),
+        metric('Snapshot decisions', DATA.discovery.length)
+      ),
+      el('div', { class: 'leading-decision' },
+        el('div', null,
+          el('span', { class: 'eyebrow', text: 'Top conditional valuation' }),
+          el('strong', { text: top.name + ' · ' + fmtUsd(top.implied_value_usd) }),
+          el('p', { class: 'sub', text: top.model_evidence.reliability + ' · Campaign unknown' })
+        ),
+        el('button', { type: 'button', class: 'button', text: 'Review opportunity', onclick: function () { openDetail(top.slug); } })
       )
     );
+  }
+
+  function metric(label, value) {
+    return el('div', { class: 'hero-metric' }, el('span', { text: label }), el('b', { text: String(value) }));
   }
 
   function controls() {
@@ -287,6 +300,7 @@
     writeHash();
     dialog.textContent = '';
     var steps = row.farm_steps;
+    var model = row.model_evidence;
     var categoryValidation = DATA.category_validation.find(function (entry) { return entry.category === row.category; });
     dialog.appendChild(el('div', { class: 'detail-head' },
       el('div', null,
@@ -296,15 +310,38 @@
       ),
       el('button', { class: 'close', type: 'button', 'aria-label': 'Close details', text: 'Close', onclick: function () { dialog.close(); } })
     ));
+    dialog.appendChild(el('section', { class: 'detail-decision' },
+      el('h3', { text: 'First farm decision' }),
+      el('p', { class: 'eyebrow', text: row.farm.opportunity }),
+      el('p', { class: 'sub', text: row.farm.opportunity_reason }),
+      el('p', { text: row.farm.first_step }),
+      el('p', { class: 'sub', text: '15–30 minutes · $0 for research · Mainnet costs and campaign eligibility unknown' }),
+      el('p', { class: 'sub', text: row.farm.stop_when }),
+      el('div', { class: 'detail-actions' },
+        el('button', { type: 'button', class: 'button', text: 'Use in scenario A', onclick: function () { compareFromDetail(0, row.slug); } }),
+        el('button', { type: 'button', class: 'button', text: 'Use in scenario B', onclick: function () { compareFromDetail(1, row.slug); } })
+      )
+    ));
     dialog.appendChild(el('section', { class: 'detail-section' },
-      el('h3', { text: 'Implied value' }),
+      el('h3', { text: 'Conditional token value' }),
       el('div', { class: 'equation' },
         el('div', null, el('span', { text: 'TVL' }), el('b', { class: 'num', text: fmtUsd(row.tvl_usd) })),
         el('div', null, el('span', { text: 'Seven-day growth' }), el('b', { class: 'num', text: fmtPct(row.change_7d) })),
         el('div', null, el('span', { text: 'Days since listing' }), el('b', { class: 'num', text: fmtAge(row.age_days) })),
         el('div', null, el('span', { text: 'Implied value' }), el('b', { class: 'num', text: fmtUsd(row.implied_value_usd) }))
       ),
-      el('p', { class: 'sub', text: 'Model: ' + row.valuation.method + '. Value is conditional on a token launch.' })
+      el('p', { class: 'sub', text: 'Model: ' + row.valuation.method + '. Launch probability is unavailable from this snapshot.' }),
+      el('dl', { class: 'factor-grid' },
+        metric('TVL curve value', fmtUsd(model.size_value)),
+        metric('Size exponent', model.size_exponent.toFixed(3)),
+        metric('Category factor', model.category_multiplier.toFixed(3) + '×'),
+        metric('Momentum factor', model.momentum_multiplier.toFixed(3) + '×'),
+        metric('Age factor', model.age_multiplier.toFixed(3) + '×'),
+        metric('Category / market peers', model.category_peers + ' / ' + model.market_peers)
+      ),
+      el('p', { class: 'sub', text: model.reliability
+        + (model.outside_market_peer_tvl ? ' · Extrapolation beyond market peer TVL' : '')
+        + (model.market_peer_tvl_min === null ? '' : ' · Peer TVL ' + fmtUsd(model.market_peer_tvl_min) + '–' + fmtUsd(model.market_peer_tvl_max)) + '.' })
     ));
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Valuation scenarios' }),
@@ -316,8 +353,8 @@
       ),
       el('p', { class: 'sub', text: 'Range method: ' + row.valuation.interval_method + '. Launch outcome coverage is unknown.' }),
       categoryValidation ? el('p', { class: 'sub', text: 'Held-out live category peers: ' + categoryValidation.count
-        + ' · range coverage ' + Math.round(100 * categoryValidation.range_coverage)
-        + '% · median log error ' + categoryValidation.median_absolute_log_error.toFixed(3) + '.' }) : null,
+        + ' · range coverage ' + Math.round(categoryValidation.count * categoryValidation.range_coverage)
+        + '/' + categoryValidation.count + ' · median log error ' + categoryValidation.median_absolute_log_error.toFixed(3) + '.' }) : null,
       el('h3', { text: 'Risk indicators' }),
       el('p', { class: 'sub', text: 'Scenario downside is the gap from the point estimate to the lower estimate. It describes valuation uncertainty.' }),
       el('dl', { class: 'review-metrics' },
@@ -334,6 +371,13 @@
       factorList('Observed risk', row.evidence.risk_score, row.evidence.risk_factors, '+'),
       factorList('Evidence coverage', row.evidence.confidence_score, row.evidence.confidence_gaps, '−'),
       el('h3', { text: 'Farm plan' }),
+      el('ul', { class: 'farm-conditions' },
+        el('li', { text: row.farm.deployment }),
+        el('li', { text: row.farm.continue_when }),
+        el('li', { text: row.farm.stop_when }),
+        el('li', { text: row.farm.exit_condition }),
+        el('li', { text: row.farm.capital_risk })
+      ),
       el('ol', { class: 'steps' }, steps.map(function (s) {
         var at = s.indexOf(' Cost: ');
         var action = at >= 0 ? s.slice(0, at) : s;
@@ -361,8 +405,36 @@
     );
   }
 
+  function compareFromDetail(slot, slug) {
+    comparison.choose(slot, slug);
+    if (dialog.open) dialog.close();
+    state.selected = null;
+    selectView('compare');
+  }
+
   var results = el('div', { id: 'results' });
-  var shell = el('div', { class: 'shell' }, header(), lede(), controls(), results, dialog);
+  var ranking = el('section', { id: 'radar-pane' }, controls(), results);
+  var ledger = window.RadarElite.discovery(DATA, el, fmtUsd, openDetail);
+  var comparison = window.RadarElite.simulator(DATA, el, function (amount) {
+    return amount.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+  });
+  var panes = { radar: ranking, discovery: ledger, compare: comparison.element };
+  var navEntries = [['radar', 'Rankings'], ['discovery', 'Candidate decisions'], ['compare', 'Farm comparison']];
+  var nav = el('nav', { class: 'workspace-nav', 'aria-label': 'Radar views' },
+    navEntries.map(function ([view, label]) {
+      return el('button', { type: 'button', 'data-view': view, text: label,
+        onclick: function () { selectView(view); } });
+    })
+  );
+  function selectView(view) {
+    state.view = view;
+    for (var key of Object.keys(panes)) panes[key].hidden = key !== view;
+    nav.querySelectorAll('[data-view]').forEach(function (button) {
+      button.setAttribute('aria-pressed', String(button.dataset.view === view));
+    });
+    writeHash();
+  }
+  var shell = el('div', { class: 'shell' }, header(), lede(), nav, ranking, ledger, comparison.element, dialog);
   app.appendChild(shell);
   app.setAttribute('aria-busy', 'false');
 
@@ -380,6 +452,7 @@
   }
 
   renderResults();
+  selectView(state.view);
   if (state.selected) openDetail(state.selected);
   window.addEventListener('keydown', function (e) {
     if (e.key === 'Escape' && dialog.open) dialog.close();
