@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { boardIssue, buildBoard, type Snapshot, type SnapshotProtocol } from '../anchored/lib/model.ts';
+import { buildV7 } from './radar.ts';
+import { validate } from './validation.ts';
+
+function protocol(slug: string, tvl: number, cap: number | null): SnapshotProtocol {
+  return {
+    slug, name: slug, category: 'Lending', chains: ['Ethereum'],
+    tvl_usd: tvl, mcap_usd: cap, change_7d: null, listed_at: null,
+    gecko_id: cap === null ? null : slug, symbol: null,
+  };
+}
+
+function fixture(peerCount: number): Snapshot {
+  const peers = Array.from({ length: peerCount }, (_, i) => {
+    const tvl = 5_000_000 + i * i * 1_000_000;
+    return protocol('peer-' + i + '-pool', tvl, 10_000 * Math.sqrt(tvl));
+  });
+  const candidates = Array.from({ length: 110 }, (_, i) => protocol('early-' + i, 1_000_000 + i * 80_000, null));
+  return {
+    as_of: '2026-01-01', source: 'synthetic test', floor_usd: 50_000_000,
+    protocols: [...peers, ...candidates], watchlist: ['early-0'],
+  };
+}
+
+test('nested peer validation detects the synthetic size curve and produces deterministic valid rows', () => {
+  const snapshot = fixture(50);
+  const result = buildV7(snapshot);
+  assert.equal(result.radar.validation.selected, 'robust-size');
+  assert.ok(result.radar.validation.nested);
+  assert.ok(result.radar.validation.nested.median_absolute_log_error
+    < result.radar.validation.nested.reference_median_absolute_log_error);
+  assert.equal(boardIssue(result.board, snapshot), null);
+  assert.deepEqual(result, buildV7(snapshot));
+  for (const row of result.board) {
+    assert.ok(row.valuation.lower_usd <= row.implied_value_usd);
+    assert.ok(row.valuation.upper_usd >= row.implied_value_usd);
+    assert.ok(row.risk_indicators.some(indicator => indicator.label === 'Trading volume' && indicator.value === null));
+  }
+});
+
+test('shared token and version identifiers belong to one peer family', () => {
+  const snapshot = fixture(24);
+  const one = protocol('shared', 50_000_000, 20_000_000);
+  const two = { ...protocol('shared-v2', 50_000_000, 20_000_000), gecko_id: 'shared-token' };
+  const three = { ...protocol('alias', 50_000_000, 20_000_000), gecko_id: 'shared-token' };
+  snapshot.protocols.push(one, two, three);
+  assert.equal(validate(snapshot).report.family_count, 25);
+});
+
+test('small peer sets retain reference rankings and use peer scenarios', () => {
+  const snapshot = fixture(10);
+  const result = buildV7(snapshot);
+  assert.equal(result.radar.validation.selected, 'reference');
+  assert.equal(result.radar.validation.nested, null);
+  assert.deepEqual(
+    result.board.map(row => [row.slug, row.implied_value_usd]),
+    buildBoard(snapshot).map(row => [row.slug, row.implied_value_usd]),
+  );
+  assert.equal(result.board[0]?.valuation.interval_method, 'peer quartile scenarios');
+});

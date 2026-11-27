@@ -1,0 +1,189 @@
+import { buildComparables, assessEvidence } from '../anchored/lib/evidence.ts';
+import { impliedValue, MODEL, type Snapshot, type SnapshotProtocol } from '../anchored/lib/model.ts';
+
+const candidates = ['reference', 'global-multiple', 'robust-size', 'robust-size-momentum'] as const;
+type Candidate = typeof candidates[number];
+type Predict = (row: SnapshotProtocol) => number;
+type Peer = SnapshotProtocol & { mcap_usd: number };
+const FOLDS = 5;
+const MIN_FAMILIES = 25;
+
+export function quantile(values: number[], fraction: number): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const index = (sorted.length - 1) * fraction;
+  return sorted[Math.floor(index)]! + (index % 1) * (sorted[Math.ceil(index)]! - sorted[Math.floor(index)]!);
+}
+
+function eligible(row: SnapshotProtocol): row is Peer {
+  return row.tvl_usd >= 5_000_000 && row.mcap_usd !== null && row.mcap_usd > 0
+    && Boolean(row.gecko_id || row.symbol) && row.category !== 'CEX'
+    && !/\b(wrapped|staked|restaked)\b/i.test(row.name);
+}
+
+// Group known shared token IDs and common version suffixes transitively.
+function families(rows: Peer[]): Peer[][] {
+  const parents = rows.map((_, i) => i);
+  function root(i: number): number {
+    while (parents[i] !== i) {
+      parents[i] = parents[parents[i]!]!;
+      i = parents[i]!;
+    }
+    return i;
+  }
+  const seen = new Map<string, number>();
+  rows.forEach((row, i) => {
+    const base = row.slug.toLowerCase().replace(/-v?\d+(?:[.-]\d+)?$/, '');
+    const keys = ['slug:' + base];
+    if (row.gecko_id?.trim()) keys.push('token:' + row.gecko_id.trim().toLowerCase());
+    for (const key of keys) {
+      const previous = seen.get(key);
+      if (previous !== undefined) parents[root(i)] = root(previous);
+      else seen.set(key, i);
+    }
+  });
+  const groups = new Map<number, Peer[]>();
+  rows.forEach((row, i) => {
+    const key = root(i);
+    const group = groups.get(key) ?? [];
+    group.push(row);
+    groups.set(key, group);
+  });
+  return [...groups.values()];
+}
+
+function robustSize(rows: Peer[]): Predict {
+  const center = quantile(rows.map(row => Math.log(row.tvl_usd)), 0.5);
+  const observations = rows.map(row => ({ x: Math.log(row.tvl_usd) - center, y: Math.log(row.mcap_usd) }));
+  let intercept = quantile(observations.map(point => point.y), 0.5);
+  let slope = 0.5;
+  for (let iteration = 0; iteration < 12; iteration++) {
+    const residuals = observations.map(({ x, y }) => y - intercept - slope * x);
+    const median = quantile(residuals, 0.5);
+    const scale = Math.max(0.1, 1.4826 * quantile(residuals.map(value => Math.abs(value - median)), 0.5));
+    let total = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+    observations.forEach(({ x, y }, i) => {
+      const weight = Math.min(1, 1.345 * scale / Math.max(1e-9, Math.abs(residuals[i]!)));
+      total += weight;
+      sx += weight * x;
+      sy += weight * y;
+      sxx += weight * x * x;
+      sxy += weight * x * y;
+    });
+    const variance = sxx - sx * sx / total;
+    if (variance > 1e-9) slope = Math.max(0, Math.min(1.5, (sxy - sx * sy / total) / variance));
+    intercept = (sy - slope * sx) / total;
+  }
+  const offsets = new Map<string, number[]>();
+  rows.forEach((row, i) => {
+    if (!row.category) return;
+    const values = offsets.get(row.category) ?? [];
+    const { x, y } = observations[i]!;
+    values.push(y - intercept - slope * x);
+    offsets.set(row.category, values);
+  });
+  const adjustments = new Map([...offsets].map(([category, values]) => [
+    category, quantile(values, 0.5) * values.length / (values.length + 8),
+  ]));
+  return row => Math.exp(intercept + slope * (Math.log(row.tvl_usd) - center)
+    + (adjustments.get(row.category ?? '') ?? 0));
+}
+
+function fit(id: Candidate, rows: Peer[], asOf: string): Predict {
+  const comparables = buildComparables(rows, MODEL.base_multiple);
+  if (id === 'reference') {
+    return row => {
+      const evidence = assessEvidence(row, null, comparables(row.category));
+      return impliedValue(row, asOf, { ...MODEL, base_multiple: evidence.multiple }).implied;
+    };
+  }
+  if (id === 'global-multiple' || !rows.length) {
+    const multiple = comparables(null).market.median;
+    return row => row.tvl_usd * multiple;
+  }
+  const predict = robustSize(rows);
+  if (id === 'robust-size') return predict;
+  return row => predict(row) * (1 + Math.max(-60, Math.min(120, row.change_7d ?? 0)) * 0.002);
+}
+
+function residuals(id: Candidate, groups: Peer[][], asOf: string): number[] {
+  const values: number[] = [];
+  for (let fold = 0; fold < FOLDS; fold++) {
+    const predict = fit(id, groups.filter((_, i) => i % FOLDS !== fold).flat(), asOf);
+    for (const group of groups.filter((_, i) => i % FOLDS === fold)) {
+      for (const row of group) values.push(Math.log(row.mcap_usd) - Math.log(predict(row)));
+    }
+  }
+  return values;
+}
+
+function compare(groups: Peer[][], asOf: string) {
+  return candidates.map(model => {
+    const errors = residuals(model, groups, asOf);
+    return {
+      model,
+      errors,
+      median_absolute_log_error: quantile(errors.map(Math.abs), 0.5),
+    };
+  });
+}
+
+type Evaluation = ReturnType<typeof compare>[number];
+
+function select(scores: Evaluation[]): Evaluation {
+  const reference = scores[0]!;
+  const best = scores.reduce((current, next) =>
+    next.median_absolute_log_error < current.median_absolute_log_error ? next : current);
+  return best.median_absolute_log_error < reference.median_absolute_log_error * 0.95 ? best : reference;
+}
+
+function range(errors: number[]): [number, number] {
+  return [Math.min(0, quantile(errors, 0.1)), Math.max(0, quantile(errors, 0.9))];
+}
+
+export function validate(snapshot: Snapshot) {
+  const ordered = snapshot.protocols.filter(eligible)
+    .sort((a, b) => a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0);
+  const groups = families(ordered);
+  const summary = { peer_count: ordered.length, family_count: groups.length, folds: FOLDS, minimum_families: MIN_FAMILIES };
+  if (groups.length < MIN_FAMILIES) {
+    return {
+      predict: fit('reference', ordered, snapshot.as_of),
+      interval: null,
+      report: { ...summary, selected: 'reference' as Candidate, candidates: [], nested: null },
+    };
+  }
+
+  const scores = compare(groups, snapshot.as_of);
+  const winner = select(scores);
+  const nestedErrors: number[] = [];
+  const nestedReferenceErrors: number[] = [];
+  let covered = 0;
+  for (let fold = 0; fold < FOLDS; fold++) {
+    const train = groups.filter((_, index) => index % FOLDS !== fold);
+    const test = groups.filter((_, index) => index % FOLDS === fold).flat();
+    const chosen = select(compare(train, snapshot.as_of));
+    const predict = fit(chosen.model, train.flat(), snapshot.as_of);
+    const reference = fit('reference', train.flat(), snapshot.as_of);
+    const [low, high] = range(chosen.errors);
+    for (const row of test) {
+      const error = Math.log(row.mcap_usd) - Math.log(predict(row));
+      nestedErrors.push(Math.abs(error));
+      nestedReferenceErrors.push(Math.abs(Math.log(row.mcap_usd) - Math.log(reference(row))));
+      if (error >= low && error <= high) covered++;
+    }
+  }
+  return {
+    predict: fit(winner.model, ordered, snapshot.as_of),
+    interval: range(winner.errors),
+    report: {
+      ...summary,
+      selected: winner.model,
+      candidates: scores.map(({ model, median_absolute_log_error }) => ({ model, median_absolute_log_error })),
+      nested: {
+        median_absolute_log_error: quantile(nestedErrors, 0.5),
+        reference_median_absolute_log_error: quantile(nestedReferenceErrors, 0.5),
+        peer_interval_coverage: covered / nestedErrors.length,
+      },
+    },
+  };
+}
