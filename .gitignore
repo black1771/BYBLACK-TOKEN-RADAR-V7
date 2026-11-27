@@ -1,2 +1,20 @@
 /.makefun-kit/
 /.runs/
+
+# Local credentials, signing files and private session artifacts.
+/.aws/
+/.codex/
+/.agents/
+/.makefun/credentials
+/.makefun/keypairs/
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+wallet*.json
+keypair*.json
+*-keypair.json
+transcripts*.tar.gz
+rollout-*.jsonl
