@@ -22,6 +22,13 @@ export function buildV7(snapshot: Snapshot) {
     ];
     return {
       ...row,
+      evidence: {
+        ...row.evidence,
+        risk_factors: row.evidence.risk_factors.map(factor =>
+          factor.label === 'Smaller recorded liquidity base'
+            ? { ...factor, label: 'Lower recorded protocol TVL' }
+            : factor),
+      },
       risk_indicators: riskIndicators,
       implied_value_usd: value,
       valuation: {

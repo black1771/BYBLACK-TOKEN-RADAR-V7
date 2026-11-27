@@ -1,7 +1,7 @@
 import { buildComparables, assessEvidence } from '../anchored/lib/evidence.ts';
-import { impliedValue, MODEL, type Snapshot, type SnapshotProtocol } from '../anchored/lib/model.ts';
+import { ageDays, impliedValue, MODEL, type Snapshot, type SnapshotProtocol } from '../anchored/lib/model.ts';
 
-const candidates = ['reference', 'global-multiple', 'robust-size', 'robust-size-momentum'] as const;
+const candidates = ['reference', 'global-multiple', 'robust-size', 'robust-size-momentum', 'robust-size-momentum-age'] as const;
 type Candidate = typeof candidates[number];
 type Predict = (row: SnapshotProtocol) => number;
 type Peer = SnapshotProtocol & { mcap_usd: number };
@@ -102,7 +102,14 @@ function fit(id: Candidate, rows: Peer[], asOf: string): Predict {
   }
   const predict = robustSize(rows);
   if (id === 'robust-size') return predict;
-  return row => predict(row) * (1 + Math.max(-60, Math.min(120, row.change_7d ?? 0)) * 0.002);
+  return row => {
+    const momentum = 1 + Math.max(-60, Math.min(120, row.change_7d ?? 0)) * 0.002;
+    const age = ageDays(asOf, row.listed_at);
+    const maturity = id === 'robust-size-momentum-age' && age !== null
+      ? 0.9 + 0.2 * Math.min(age, 1095) / 1095
+      : 1;
+    return predict(row) * momentum * maturity;
+  };
 }
 
 function residuals(id: Candidate, groups: Peer[][], asOf: string): number[] {
