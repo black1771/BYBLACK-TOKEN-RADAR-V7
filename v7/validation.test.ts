@@ -83,3 +83,17 @@ test('snapshot dates reject impossible calendar dates and accept leap days', () 
   }
   assert.equal(ageDays('2026-02-30', '2025-01-01'), null);
 });
+
+test('negative DefiLlama market-cap sentinels normalize to unknown', () => {
+  const input = JSON.stringify({
+    as_of: '2026-11-14', source: 'sealed snapshot fixture', floor_usd: 1,
+    protocols: [{
+      slug: 'market-cap-sentinel', name: 'Market Cap Sentinel', category: 'Lending', chains: ['Ethereum'],
+      tvl_usd: 1, change_7d: null, mcap_usd: -1, listed_at: null, gecko_id: 'sentinel-token', symbol: 'SENT',
+    }],
+    watchlist: [],
+  });
+  const normalized = parseSnapshot(input);
+  assert.equal(normalized.protocols[0]?.mcap_usd, null);
+  assert.throws(() => parseSnapshot(input.replace('"mcap_usd":-1', '"mcap_usd":1e999')), SnapshotError);
+});

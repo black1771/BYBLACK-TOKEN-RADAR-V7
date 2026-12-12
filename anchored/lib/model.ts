@@ -467,7 +467,7 @@ export function parseSnapshot(text: string): Snapshot {
     if (!Number.isSafeInteger(p.tvl_usd) || p.tvl_usd <= 0) {
       throw new SnapshotError(`snapshot.json's protocol ${p.slug} has an invalid TVL`);
     }
-    if (typeof p.mcap_usd === 'number' && (!Number.isFinite(p.mcap_usd) || p.mcap_usd < 0)) {
+    if (typeof p.mcap_usd === 'number' && !Number.isFinite(p.mcap_usd)) {
       throw new SnapshotError(`snapshot.json's protocol ${p.slug} has an invalid market cap`);
     }
     if (typeof p.listed_at === 'string' && !isDateOnly(p.listed_at)) {
@@ -481,7 +481,8 @@ export function parseSnapshot(text: string): Snapshot {
       chains: Array.isArray(p.chains) ? p.chains.filter((c): c is string => typeof c === 'string') : [],
       tvl_usd: p.tvl_usd,
       change_7d: typeof p.change_7d === 'number' && Number.isFinite(p.change_7d) ? p.change_7d : null,
-      mcap_usd: typeof p.mcap_usd === 'number' && Number.isFinite(p.mcap_usd) ? p.mcap_usd : null,
+      // DefiLlama uses -1 for an unavailable market cap in the sealed competition snapshot.
+      mcap_usd: typeof p.mcap_usd === 'number' && Number.isFinite(p.mcap_usd) && p.mcap_usd >= 0 ? p.mcap_usd : null,
       listed_at: typeof p.listed_at === 'string' ? p.listed_at : null,
       gecko_id: typeof p.gecko_id === 'string' ? p.gecko_id : null,
       symbol: typeof p.symbol === 'string' ? p.symbol : null,
