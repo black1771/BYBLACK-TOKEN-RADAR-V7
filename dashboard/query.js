@@ -71,7 +71,7 @@
   function sort(rows, key, direction) {
     const value = values[key] ?? values.rank;
     const compareRank = (left, right) => (left.rank ?? Infinity) - (right.rank ?? Infinity)
-      || left.slug.localeCompare(right.slug, 'en');
+    || (left.slug < right.slug ? -1 : left.slug > right.slug ? 1 : 0);
     return rows.slice().sort((left, right) => {
       const a = value(left);
       const b = value(right);

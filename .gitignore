@@ -18,3 +18,8 @@ keypair*.json
 *-keypair.json
 transcripts*.tar.gz
 rollout-*.jsonl
+
+# Operating system and incremental compiler files.
+.DS_Store
+Thumbs.db
+*.tsbuildinfo

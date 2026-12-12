@@ -162,6 +162,12 @@ export class SnapshotError extends Error {
 
 const DAY_MS = 86_400_000;
 
+function isDateOnly(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const timestamp = Date.parse(`${value}T00:00:00.000Z`);
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === value;
+}
+
 function compareSlugs(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
@@ -174,6 +180,7 @@ function finite(value: unknown, fallback: number): number {
 /** A whole day count from `from` to `to`, clamped at zero; null when either date is absent or bad. */
 export function ageDays(asOf: string, listedAt: string | null): number | null {
   if (listedAt === null) return null;
+  if (!isDateOnly(asOf) || !isDateOnly(listedAt)) return null;
   const a = Date.parse(`${asOf}T00:00:00Z`);
   const b = Date.parse(`${listedAt}T00:00:00Z`);
   if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
@@ -439,7 +446,7 @@ export function parseSnapshot(text: string): Snapshot {
   }
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new SnapshotError('snapshot.json is not a JSON object');
   const o = raw as Record<string, unknown>;
-  if (typeof o.as_of !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(o.as_of)) throw new SnapshotError('snapshot.json has no as_of date');
+  if (typeof o.as_of !== 'string' || !isDateOnly(o.as_of)) throw new SnapshotError('snapshot.json has no valid as_of date');
   if (typeof o.source !== 'string') throw new SnapshotError('snapshot.json has no source');
   if (typeof o.floor_usd !== 'number' || !Number.isSafeInteger(o.floor_usd) || o.floor_usd <= 0) throw new SnapshotError('snapshot.json has no floor_usd');
   if (!Array.isArray(o.protocols)) throw new SnapshotError('snapshot.json has no protocols array');
@@ -459,6 +466,12 @@ export function parseSnapshot(text: string): Snapshot {
     }
     if (!Number.isSafeInteger(p.tvl_usd) || p.tvl_usd <= 0) {
       throw new SnapshotError(`snapshot.json's protocol ${p.slug} has an invalid TVL`);
+    }
+    if (typeof p.mcap_usd === 'number' && (!Number.isFinite(p.mcap_usd) || p.mcap_usd < 0)) {
+      throw new SnapshotError(`snapshot.json's protocol ${p.slug} has an invalid market cap`);
+    }
+    if (typeof p.listed_at === 'string' && !isDateOnly(p.listed_at)) {
+      throw new SnapshotError(`snapshot.json's protocol ${p.slug} has an invalid listed_at date`);
     }
     seenProtocols.add(p.slug);
     return {

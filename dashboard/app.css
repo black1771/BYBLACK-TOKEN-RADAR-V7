@@ -463,3 +463,11 @@ select:focus-visible {
   .scenario-inputs { grid-template-columns: 1fr; }
   .factor-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+@media (forced-colors: active) {
+  :focus-visible { outline-color: Highlight; }
+  .tabs button[aria-pressed="true"] { background: Highlight; color: HighlightText; }
+  .mark, .status::before, .bar i { background: Highlight; }
+  .bar { border: 1px solid CanvasText; background: Canvas; }
+  tbody tr[data-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+}

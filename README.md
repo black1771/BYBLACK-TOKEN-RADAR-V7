@@ -13,7 +13,7 @@ Final Elite, 758 kayıt için aday kararlarını, 195 farm araştırma planını
 ```sh
 node main.ts --input .makefun-kit/token-radar-01-kit/input --output .runs/v7-preview --preview
 node main.ts --input .makefun-kit/token-radar-01-kit/input --output .runs/v7-package
-node v7/validation.test.ts
+npm test
 ```
 
 Kit farklı bir dizine çıkarıldıysa `--input` değerini değiştir. Önizleme dashboard ve board üretir. Paket çalıştırması ayrıca üç ekran görüntüsü ve resmî kit modülüyle oluşturulan dossier içerir. Dashboard, çıktı dizinindeki `dashboard/index.html` açılarak çevrimdışı kullanılabilir. Repodaki ekran görüntüleri resmî snapshot ile alınmıştır.

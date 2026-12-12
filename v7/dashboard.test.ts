@@ -41,3 +41,12 @@ test('live market cap sorts with absent values last and stable ties', () => {
   assert.deepEqual(query.sort([...live, missing], 'market-cap', -1).map(row => row.slug), ['one', 'two', 'three']);
   assert.doesNotThrow(() => query.sort(live, 'risk', -1));
 });
+
+test('equal ranks use locale-independent slug ordering', () => {
+  const tied = [
+    { ...rows[0]!, slug: 'zeta', rank: 1 },
+    { ...rows[1]!, slug: 'alpha', rank: 1 },
+    { ...rows[2]!, slug: 'Alpha', rank: 1 },
+  ];
+  assert.deepEqual(query.sort(tied, 'rank', 1).map(row => row.slug), ['Alpha', 'alpha', 'zeta']);
+});

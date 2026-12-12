@@ -77,7 +77,13 @@ function copyAssets(subdirectory: string, files: string[], output: string): void
 async function generate({ input, output, preview }: Options): Promise<void> {
   const inputFile = input.endsWith('.json') ? input : join(input, 'snapshot.json');
   if (!existsSync(inputFile)) throw new Error(`snapshot missing at ${inputFile}; pass --input <snapshot.json|directory>`);
-  if ([resolve(root), resolve(root, '..')].includes(resolve(output))) throw new Error('choose an output directory separate from the source');
+  const outputDirectory = resolve(output);
+  if ([resolve(root), resolve(root, '..')].includes(outputDirectory)) throw new Error('choose an output directory separate from the source');
+  const inputPath = resolve(inputFile);
+  const generatedFiles = ['board.json', 'data.js', 'dossier.json'];
+  if (generatedFiles.some((file) => resolve(outputDirectory, file) === inputPath)) {
+    throw new Error('output would overwrite the input snapshot; choose a separate output directory');
+  }
   if (preview && ['dossier.json', 'screenshots'].some((file) => existsSync(join(output, file)))) {
     throw new Error('choose a preview directory without existing dossier or screenshots');
   }
@@ -108,9 +114,15 @@ async function generate({ input, output, preview }: Options): Promise<void> {
   process.stdout.write(`token radar: ${board.length} ranked, ${snapshot.watchlist.length} watchlist, ${radar.early_size} early; ${preview ? 'preview' : 'dossier'} at ${output}\n`);
 }
 
-try {
-  await generate(options(process.argv.slice(2)));
-} catch (error) {
-  process.stderr.write(`token radar: ${error instanceof Error ? error.message : String(error)}\n`);
-  process.exitCode = 1;
+export async function runCli(args: string[] = process.argv.slice(2)): Promise<void> {
+  try {
+    await generate(options(args));
+  } catch (error) {
+    process.stderr.write(`token radar: ${error instanceof Error ? error.message : String(error)}\n`);
+    process.exitCode = 1;
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
+  await runCli();
 }

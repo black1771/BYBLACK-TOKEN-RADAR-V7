@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { boardIssue, buildBoard, type Snapshot, type SnapshotProtocol } from '../anchored/lib/model.ts';
+import { ageDays, boardIssue, buildBoard, parseSnapshot, SnapshotError, type Snapshot, type SnapshotProtocol } from '../anchored/lib/model.ts';
 import { buildV7 } from './radar.ts';
 import { validate } from './validation.ts';
 
@@ -59,4 +59,27 @@ test('small peer sets retain reference rankings and use peer scenarios', () => {
     buildBoard(snapshot).map(row => [row.slug, row.implied_value_usd]),
   );
   assert.equal(result.board[0]?.valuation.interval_method, 'peer quartile scenarios');
+});
+
+test('snapshot dates reject impossible calendar dates and accept leap days', () => {
+  const snapshot = (as_of: string, listed_at: string) => JSON.stringify({
+    as_of,
+    source: 'date validation fixture',
+    floor_usd: 1,
+    protocols: [{
+      slug: 'date-fixture', name: 'Date fixture', category: 'Lending', chains: ['Ethereum'],
+      tvl_usd: 1, change_7d: null, mcap_usd: null, listed_at, gecko_id: null, symbol: null,
+    }],
+    watchlist: ['date-fixture'],
+  });
+
+  assert.equal(parseSnapshot(snapshot('2024-02-29', '2020-02-29')).protocols[0]?.listed_at, '2020-02-29');
+  for (const [asOf, listedAt] of [
+    ['2026-02-30', '2025-01-01'],
+    ['2026-01-01', '2025-02-29'],
+    ['2026-13-01', '2025-01-01'],
+  ]) {
+    assert.throws(() => parseSnapshot(snapshot(asOf!, listedAt!)), SnapshotError);
+  }
+  assert.equal(ageDays('2026-02-30', '2025-01-01'), null);
 });

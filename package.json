@@ -1,0 +1,12 @@
+{
+  "name": "byblack-token-radar",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "test": "node --test v7/*.test.ts"
+  }
+}

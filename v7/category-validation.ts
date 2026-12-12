@@ -30,7 +30,7 @@ function bounded(value: number, limit: number): number {
 export function fitCategoryModels(groups: Peer[][], asOf: string) {
   const base = (rows: Peer[]) => fit('robust-size-momentum-age', rows, asOf);
   const production = base(groups.flat());
-  const residuals = [];
+  const residuals: Array<{ row: Peer; error: number }> = [];
   for (let fold = 0; fold < folds; fold++) {
     const { train, test } = groupedFold(groups, fold);
     const predict = base(train.flat());
@@ -46,7 +46,7 @@ export function fitCategoryModels(groups: Peer[][], asOf: string) {
     const center = quantile(peers.map(point => Math.log(point.row.tvl_usd)), 0.5);
     const weight = peers.length / (peers.length + 8);
     const bias = weight * bounded(quantile(peers.map(point => point.error), 0.5), Math.log(2));
-    const slopes = [];
+    const slopes: number[] = [];
     for (const [i, point] of peers.entries()) {
       for (const other of peers.slice(i + 1)) {
         const dx = Math.log(other.row.tvl_usd / point.row.tvl_usd);

@@ -29,3 +29,7 @@ node v7/package-check.ts .makefun-kit/token-radar-01-kit/input/snapshot.json .ru
 ```
 
 Lending ve Canonical Bridge adayları, V7’nin log-tahminine iç kat artıklarından kısmi havuzlanmış kategori düzeltmesi ekler. İkinci ve üçüncü aday, sırasıyla TVL eğimini ve ortak zincirli emsalleri dikkate alır. Nihai düzeltme en çok 2× veya ½× olabilir. Bağımsız değerlendirmede her dış katın adayı kendi iç katlarından seçilir. Aynı snapshot önceki deneylerde de kullanıldığından, bu dış katlar yeni ve bağımsız bir veri kaynağı oluşturmaz.
+
+## Çıktıları yorumlama
+
+Stage 2 ve 3 komutları JSON raporunu standart çıktıya yazar; örneklerdeki yönlendirme bu raporu `.runs/` altında saklar. Stage 2, dış kat hatalarını ve beş girdi stresini; Stage 3, beş sağlam model varyantını ve iki sıra kararlılığı stresini raporlar. Stage 4 kategori değerlendirmesini standart çıktıya yazar. Bu stresler snapshot üzerinde oluşturulan karşı-olgusal girdilerdir; yeni gözlem veya yarışma sonucu değildir. Raporları karşılaştırırken aynı snapshot dosyasını kullan.
