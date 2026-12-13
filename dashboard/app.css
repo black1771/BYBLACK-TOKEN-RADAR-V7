@@ -482,3 +482,49 @@ select:focus-visible {
   .bar { border: 1px solid CanvasText; background: Canvas; }
   tbody tr[data-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
 }
+
+
+/* Mobile readability and layout fixes verified against the phone QA screenshots. */
+.research-note {
+  background: #10202c !important;
+  color: #e5edf2 !important;
+  border: 1px solid #2b4656;
+}
+.research-note a { color: #62f5c4 !important; }
+.research-conflict {
+  background: #2b1b20 !important;
+  color: #ffe1df !important;
+}
+.lede .snapshot-caveat {
+  color: #e5edf2 !important;
+  background: #101c29;
+  padding-block: .35rem;
+}
+.top, .brand, .top-meta { min-width: 0; }
+.brand { flex: 1 1 auto; }
+.brand-name { overflow-wrap: anywhere; }
+.top-meta { flex: 0 1 auto; }
+@media (max-width: 740px) {
+  .top {
+    flex-direction: column;
+    align-items: stretch;
+    gap: .55rem;
+  }
+  .top-meta {
+    justify-content: flex-start;
+    gap: .35rem .8rem;
+  }
+  .top-meta span {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .scenario-inputs { grid-template-columns: 1fr; }
+  .detail {
+    width: auto;
+    max-width: none;
+    inset: .5rem;
+    margin: 0;
+    padding: clamp(.85rem, 4vw, 1.25rem);
+    overscroll-behavior: contain;
+  }
+}
