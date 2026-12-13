@@ -182,4 +182,8 @@ test('mobile controls and dialog receive minimum touch size at mobile breakpoint
   assert.match(css, /@media\s*\(max-width:\s*740px\)[\s\S]*?min-height:\s*44px/);
   assert.match(css, /\.detail\s*\{\s*max-height:\s*calc\(100dvh - 1rem\)/);
   assert.match(css, /\.table-wrap\s*\{\s*overflow-x:\s*auto/);
+  assert.match(css, /\.research-note\s*\{[\s\S]*?color:\s*#e5edf2\s*!important/);
+  assert.match(css, /\.lede \.snapshot-caveat\s*\{[\s\S]*?color:\s*#e5edf2\s*!important/);
+  assert.match(css, /@media\s*\(max-width:\s*740px\)[\s\S]*?\.top\s*\{\s*flex-direction:\s*column/);
+  assert.match(css, /\.scenario-inputs\s*\{\s*grid-template-columns:\s*1fr/);
 });
