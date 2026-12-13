@@ -20,13 +20,20 @@ const FOLDS = 5;
 const MIN_FAMILIES = 25;
 
 export function quantile(values: number[], fraction: number): number {
+  if (!values.length) {
+    throw new RangeError('quantile requires at least one value');
+  }
+  if (!Number.isFinite(fraction) || fraction < 0 || fraction > 1) {
+    throw new RangeError(`quantile fraction must be within [0, 1], got ${fraction}`);
+  }
   const sorted = [...values].sort((a, b) => a - b);
   const index = (sorted.length - 1) * fraction;
   return sorted[Math.floor(index)]! + (index % 1) * (sorted[Math.ceil(index)]! - sorted[Math.floor(index)]!);
 }
 
 export function eligible(row: SnapshotProtocol): row is Peer {
-  return row.tvl_usd >= 5_000_000 && row.mcap_usd !== null && row.mcap_usd > 0
+  return Number.isFinite(row.tvl_usd) && row.tvl_usd >= 5_000_000
+    && row.mcap_usd !== null && Number.isFinite(row.mcap_usd) && row.mcap_usd > 0
     && Boolean(row.gecko_id || row.symbol) && row.category !== 'CEX'
     && !/\b(wrapped|staked|restaked)\b/i.test(row.name);
 }
@@ -283,5 +290,50 @@ export function validate(snapshot: Snapshot, onHeldOutPeer?: (result: HeldOutPee
         peer_interval_coverage: covered / nestedErrors.length,
       },
     },
+  };
+}
+
+export interface ValidationDiagnosticSummary {
+  selected: Candidate;
+  peer_count: number;
+  family_count: number;
+  used_nested_cv: boolean;
+  selected_error_factor: number | null;
+  reference_error_factor: number | null;
+  relative_error_reduction_percent: number | null;
+  peer_interval_coverage_percent: number | null;
+}
+
+/**
+ * Summarize a validation report into human-readable error factors and relative reduction metrics.
+ */
+export function summarizeValidationReport(
+  report: ReturnType<typeof validate>['report'],
+): ValidationDiagnosticSummary {
+  const nested = report.nested;
+  if (!nested) {
+    return {
+      selected: report.selected,
+      peer_count: report.peer_count,
+      family_count: report.family_count,
+      used_nested_cv: false,
+      selected_error_factor: null,
+      reference_error_factor: null,
+      relative_error_reduction_percent: null,
+      peer_interval_coverage_percent: null,
+    };
+  }
+  const refErr = nested.reference_median_absolute_log_error;
+  const selErr = nested.median_absolute_log_error;
+  const reduction = refErr > 0 ? ((refErr - selErr) / refErr) * 100 : 0;
+  return {
+    selected: report.selected,
+    peer_count: report.peer_count,
+    family_count: report.family_count,
+    used_nested_cv: true,
+    selected_error_factor: Math.exp(selErr),
+    reference_error_factor: Math.exp(refErr),
+    relative_error_reduction_percent: reduction,
+    peer_interval_coverage_percent: nested.peer_interval_coverage * 100,
   };
 }

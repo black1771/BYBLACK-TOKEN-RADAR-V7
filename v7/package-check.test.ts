@@ -178,3 +178,24 @@ test('rejects broken dashboard references and missing protocol research evidence
   writeFileSync(htmlFile, html.replace('<script src="validation.js"></script>', ''));
   assert.throws(() => checkPackage(input, output), /does not load validation\.js/);
 });
+
+test('rejects invalid farm_steps bounds and oversized dossier', t => {
+  const { work, input, output, board } = fixture();
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const boardFile = join(output, 'board.json');
+  const originalBoard = readFileSync(boardFile);
+
+  const shortStepBoard = board.map((row, index) =>
+    index === 0 ? { ...row, farm_steps: ['short', 'also short', 'tiny'] } : row);
+  writeFileSync(boardFile, JSON.stringify({ rows: shortStepBoard }));
+  assert.throws(() => checkPackage(input, output), /farm_step outside 20\.\.600 chars/);
+
+  const tooFewStepsBoard = board.map((row, index) =>
+    index === 0 ? { ...row, farm_steps: row.farm_steps.slice(0, 2) } : row);
+  writeFileSync(boardFile, JSON.stringify({ rows: tooFewStepsBoard }));
+  assert.throws(() => checkPackage(input, output), /must have 3-12 farm_steps/);
+
+  writeFileSync(boardFile, originalBoard);
+  writeFileSync(join(output, 'dossier.json'), 'x'.repeat(1_572_865));
+  assert.throws(() => checkPackage(input, output), /exceeds 1\.5 MiB/);
+});

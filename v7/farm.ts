@@ -89,18 +89,88 @@ function playbook(category: string): Playbook {
   };
 }
 
+function uniqueChains(rawChains: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const raw of rawChains) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(trimmed);
+  }
+  return unique;
+}
+
+function validateFarmSteps(steps: readonly string[], slug: string): string[] {
+  if (steps.length < 3 || steps.length > 12) {
+    throw new Error(`farmPlan for ${slug} produced ${steps.length} steps; expected 3-12`);
+  }
+  return steps.map((step, index) => {
+    const trimmed = step.trim();
+    if (trimmed.length < 20 || trimmed.length > 600) {
+      throw new Error(`farmPlan for ${slug} step ${index + 1} has length ${trimmed.length} outside 20..600`);
+    }
+    return trimmed;
+  });
+}
+
+export interface FarmPlanSummary {
+  total: number;
+  researched_count: number;
+  conflict_count: number;
+  recorded_network_count: number;
+  verify_deployment_count: number;
+}
+
+/**
+ * Summarize farm plan coverage, protocol-specific research, and deployment readiness.
+ */
+export function summarizeFarmPlans(plans: readonly ReturnType<typeof farmPlan>[]): FarmPlanSummary {
+  let researchedCount = 0;
+  let conflictCount = 0;
+  let recordedNetworkCount = 0;
+  let verifyDeploymentCount = 0;
+  for (const plan of plans) {
+    if (plan.research) {
+      researchedCount++;
+      if (plan.research.status === 'token-record conflict') conflictCount++;
+    }
+    if (plan.opportunity === 'Research only') recordedNetworkCount++;
+    else verifyDeploymentCount++;
+  }
+  return {
+    total: plans.length,
+    researched_count: researchedCount,
+    conflict_count: conflictCount,
+    recorded_network_count: recordedNetworkCount,
+    verify_deployment_count: verifyDeploymentCount,
+  };
+}
+
+/**
+ * Build a deterministic, no-capital-first farm research plan for a snapshot protocol.
+ */
 export function farmPlan(row: SnapshotProtocol) {
-  const name = row.name.trim().slice(0, 100);
+  const name = (row.name.trim() || row.slug).slice(0, 100);
   const category = row.category ?? 'Unclassified';
   const guide = playbook(category);
   const researched = farmResearch(row);
-  const chains = row.chains.map(chain => chain.trim()).filter(Boolean);
+  const chains = uniqueChains(row.chains);
   const deployment = chains.length
     ? 'Recorded networks: ' + chains.slice(0, 3).join(', ').slice(0, 105) + (chains.length > 3 ? ' and others' : '')
     : 'No network was recorded';
   const firstStep = guide.inspect + ' for ' + name + '.';
   const continueWhen = 'Continue review only if ' + guide.continueWhen + '.';
   const stopWhen = 'Stop if ' + guide.stopWhen + '.';
+  const steps = validateFarmSteps(researched?.steps ?? [
+    firstStep + ' ' + deployment + '. Cost: $0 for research. Time: 15–30 minutes.',
+    'For ' + name + ', verify whether official documentation lists a task or points program. ' + continueWhen
+      + ' Cost: $0 for verification. Time: 10–15 minutes.',
+    'Before any ' + name + ' exposure, ' + guide.exit.charAt(0).toLowerCase() + guide.exit.slice(1) + '. ' + stopWhen
+      + ' Cost: execution fees unknown. Time: 10–20 minutes for exit review.',
+  ], row.slug);
   return {
     category,
     first_step: firstStep,
@@ -123,12 +193,6 @@ export function farmPlan(row: SnapshotProtocol) {
       note: researched.note,
       sources: researched.sources,
     } : null,
-    steps: researched?.steps ?? [
-      firstStep + ' ' + deployment + '. Cost: $0 for research. Time: 15–30 minutes.',
-      'For ' + name + ', verify whether official documentation lists a task or points program. ' + continueWhen
-        + ' Cost: $0 for verification. Time: 10–15 minutes.',
-      'Before any ' + name + ' exposure, ' + guide.exit.charAt(0).toLowerCase() + guide.exit.slice(1) + '. ' + stopWhen
-        + ' Cost: execution fees unknown. Time: 10–20 minutes for exit review.',
-    ],
+    steps,
   };
 }

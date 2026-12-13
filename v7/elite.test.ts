@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { buildBoard, EARLY_ROWS, isRankable, type BoardRow, type Snapshot, type SnapshotProtocol } from '../anchored/lib/model.ts';
-import { discoveryLedger } from './discovery.ts';
-import { farmPlan } from './farm.ts';
+import { discoveryLedger, summarizeDiscovery } from './discovery.ts';
+import { farmPlan, summarizeFarmPlans } from './farm.ts';
 import { fit, type Peer } from './validation.ts';
 
 function protocol(slug: string, extra: Partial<SnapshotProtocol> = {}): SnapshotProtocol {
@@ -196,4 +196,61 @@ test('missing or invalid scenario inputs remain unknown', () => {
   for (const lossPercent of [NaN, -1, 101, Infinity]) assert.equal(calculate({ ...example, lossPercent }), null);
   assert.equal(calculate({ ...example, fees: NaN }), null);
   assert.equal(calculate({ capital: 0, fees: 0, minutes: 0, hourly: 0, reward: 0, lossPercent: 0 })?.noReward, 0);
+});
+
+test('farmPlan deduplicates case-variant chains and summarizeFarmPlans aggregates metrics', () => {
+  const deduped = farmPlan(protocol('chain-dedup', {
+    chains: ['Ethereum', ' ethereum ', 'Arbitrum', 'ARBITRUM', 'Base', 'Optimism'],
+  }));
+  assert.match(deduped.deployment, /Recorded networks: Ethereum, Arbitrum, Base and others\./);
+
+  const noChain = farmPlan(protocol('no-chain-proto', { chains: ['   '] }));
+  const researched = farmPlan(protocol('usdd', { name: 'USDD', chains: ['Tron'] }));
+  const summary = summarizeFarmPlans([deduped, noChain, researched]);
+  assert.deepEqual(summary, {
+    total: 3,
+    researched_count: 1,
+    conflict_count: 1,
+    recorded_network_count: 2,
+    verify_deployment_count: 1,
+  });
+});
+
+test('summarizeDiscovery accounts for every status and review annotation', () => {
+  const protocols = [
+    protocol('watch-item', { tvl_usd: 80_000_000 }),
+    protocol('early-item', { tvl_usd: 20_000_000 }),
+    protocol('veda', { name: 'Veda', tvl_usd: 15_000_000 }),
+    protocol('live-item', { tvl_usd: 90_000_000, mcap_usd: 200_000_000, gecko_id: 'live', symbol: 'LIVE' }),
+    protocol('token-only', { tvl_usd: 70_000_000, mcap_usd: null, symbol: 'TOK' }),
+    protocol('cex-venue', { name: 'CEX Venue', tvl_usd: 65_000_000, category: 'CEX' }),
+    protocol('review-item', { name: 'Binance Staking', tvl_usd: 60_000_000, category: 'Liquid Staking' }),
+  ];
+  const snapshot: Snapshot = {
+    as_of: '2026-12-12',
+    source: 'https://example.invalid/protocols',
+    floor_usd: 50_000_000,
+    watchlist: ['watch-item'],
+    protocols,
+  };
+  const board = [
+    { slug: 'watch-item', rank: 1 },
+    { slug: 'early-item', rank: 2 },
+    { slug: 'veda', rank: 3 },
+  ] as BoardRow[];
+  const ledger = discoveryLedger(snapshot, board);
+  const summary = summarizeDiscovery(ledger);
+  assert.deepEqual(summary, {
+    total: 7,
+    by_status: {
+      watchlist: 1,
+      ranked: 2,
+      live: 1,
+      'token-recorded': 1,
+      'threshold-review': 1,
+      excluded: 1,
+    },
+    candidate_review_count: 1,
+    token_evidence_review_count: 1,
+  });
 });

@@ -135,3 +135,41 @@ export function discoveryLedger(snapshot: Snapshot, board: BoardRow[]) {
     };
   });
 }
+
+export type DiscoveryStatus = 'watchlist' | 'ranked' | 'live' | 'token-recorded' | 'threshold-review' | 'excluded';
+
+export interface DiscoverySummary {
+  total: number;
+  by_status: Record<DiscoveryStatus, number>;
+  candidate_review_count: number;
+  token_evidence_review_count: number;
+}
+
+/**
+ * Summarize candidate accounting statuses and review annotations across a discovery ledger.
+ */
+export function summarizeDiscovery(entries: ReturnType<typeof discoveryLedger>): DiscoverySummary {
+  const byStatus: Record<DiscoveryStatus, number> = {
+    watchlist: 0,
+    ranked: 0,
+    live: 0,
+    'token-recorded': 0,
+    'threshold-review': 0,
+    excluded: 0,
+  };
+  let candidateReviewCount = 0;
+  let tokenEvidenceReviewCount = 0;
+
+  for (const entry of entries) {
+    byStatus[entry.status as DiscoveryStatus]++;
+    if (entry.candidate_review !== null) candidateReviewCount++;
+    if (entry.token_evidence_review !== null) tokenEvidenceReviewCount++;
+  }
+
+  return {
+    total: entries.length,
+    by_status: byStatus,
+    candidate_review_count: candidateReviewCount,
+    token_evidence_review_count: tokenEvidenceReviewCount,
+  };
+}

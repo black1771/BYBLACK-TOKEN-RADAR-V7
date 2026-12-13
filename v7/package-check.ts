@@ -9,6 +9,7 @@ import { farmResearch } from './farm-research.ts';
 import { buildV7 } from './radar.ts';
 
 const maxBoardBytes = 8 * 1024 * 1024;
+const maxDossierBytes = 1_572_864;
 const maxImageBytes = 512 * 1024;
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const requiredDashboard = ['index.html', 'app.css', 'app.js', 'query.js', 'elite.js', 'scenario.js', 'validation.js'];
@@ -153,6 +154,11 @@ export function checkPackage(input: string, output: string): number {
     assert.ok(typeof row.slug === 'string' && typeof row.name === 'string', `board.json row ${index} has an invalid identity`);
     assert.ok(Array.isArray(row.chains) && row.chains.every(chain => typeof chain === 'string')
       && Array.isArray(row.farm_steps) && row.farm_steps.every(step => typeof step === 'string'), `board.json row ${index} has an invalid schema`);
+    assert.ok(row.farm_steps.length >= 3 && row.farm_steps.length <= 12, `board.json row ${index} must have 3-12 farm_steps`);
+    for (const step of row.farm_steps) {
+      const trimmed = step.trim();
+      assert.ok(trimmed.length >= 20 && trimmed.length <= 600, `board.json row ${index} has farm_step outside 20..600 chars`);
+    }
   }
   const issue = boardIssue(rows, snapshot);
   assert.equal(issue, null, issue ?? undefined);
@@ -162,10 +168,12 @@ export function checkPackage(input: string, output: string): number {
   checkRenderedData(output, rows, snapshot, expected.radar);
   checkImages(join(output, 'screenshots'));
   const dossierPath = join(output, 'dossier.json');
+  const dossierBytes = readFileSync(dossierPath);
+  assert.ok(dossierBytes.length <= maxDossierBytes, 'dossier.json exceeds 1.5 MiB competition limit');
   const dossier = readJson(dossierPath, 'dossier.json');
   assert.ok(dossier && typeof dossier === 'object' && !Array.isArray(dossier), 'dossier.json has an invalid schema');
   assert.equal((dossier as { schema?: unknown }).schema, 'makefun/dossier/v1', 'dossier.json has an unsupported schema');
-  assert.ok(readFileSync(dossierPath).equals(Buffer.from(buildDossier(output, { text_max_bytes: 65536 }))),
+  assert.ok(dossierBytes.equals(Buffer.from(buildDossier(output, { text_max_bytes: 65536 }))),
     'dossier.json differs from the reproducible package dossier');
   return rows.length;
 }

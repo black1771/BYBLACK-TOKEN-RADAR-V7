@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ageDays, boardIssue, buildBoard, parseSnapshot, SnapshotError, type Snapshot, type SnapshotProtocol } from '../anchored/lib/model.ts';
 import { buildV7 } from './radar.ts';
-import { validate } from './validation.ts';
+import { eligible, quantile, summarizeValidationReport, validate } from './validation.ts';
 
 function protocol(slug: string, tvl: number, cap: number | null): SnapshotProtocol {
   return {
@@ -96,4 +96,62 @@ test('negative DefiLlama market-cap sentinels normalize to unknown', () => {
   const normalized = parseSnapshot(input);
   assert.equal(normalized.protocols[0]?.mcap_usd, null);
   assert.throws(() => parseSnapshot(input.replace('"mcap_usd":-1', '"mcap_usd":1e999')), SnapshotError);
+});
+
+test('quantile, eligible, and summarizeValidationReport enforce bounds and non-finite guards', () => {
+  assert.throws(() => quantile([], 0.5), RangeError);
+  assert.throws(() => quantile([1, 2, 3], -0.1), RangeError);
+  assert.throws(() => quantile([1, 2, 3], 1.1), RangeError);
+  assert.equal(quantile([10, 30, 20], 0.5), 20);
+
+  const basePeer = {
+    slug: 'valid-peer',
+    name: 'Valid Peer',
+    category: 'Lending',
+    chains: ['Ethereum'],
+    tvl_usd: 10_000_000,
+    change_7d: 0,
+    mcap_usd: 5_000_000,
+    listed_at: '2024-01-01',
+    gecko_id: 'valid-peer',
+    symbol: 'VP',
+  };
+  assert.equal(eligible(basePeer), true);
+  assert.equal(eligible({ ...basePeer, tvl_usd: Number.NaN }), false);
+  assert.equal(eligible({ ...basePeer, mcap_usd: Number.POSITIVE_INFINITY }), false);
+
+  const smallReport = validate({
+    as_of: '2026-11-14',
+    source: 'fixture',
+    floor_usd: 50_000_000,
+    watchlist: [],
+    protocols: [basePeer],
+  }).report;
+  assert.deepEqual(summarizeValidationReport(smallReport), {
+    selected: 'reference',
+    peer_count: 1,
+    family_count: 1,
+    used_nested_cv: false,
+    selected_error_factor: null,
+    reference_error_factor: null,
+    relative_error_reduction_percent: null,
+    peer_interval_coverage_percent: null,
+  });
+
+  const syntheticSummary = summarizeValidationReport({
+    peer_count: 30,
+    family_count: 30,
+    folds: 5,
+    minimum_families: 25,
+    selected: 'robust-size',
+    candidates: [],
+    nested: {
+      median_absolute_log_error: 0.2,
+      reference_median_absolute_log_error: 0.4,
+      peer_interval_coverage: 0.8,
+    },
+  });
+  assert.equal(syntheticSummary.used_nested_cv, true);
+  assert.ok(Math.abs(syntheticSummary.relative_error_reduction_percent! - 50) < 1e-12);
+  assert.equal(syntheticSummary.peer_interval_coverage_percent, 80);
 });
