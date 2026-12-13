@@ -1,4 +1,5 @@
 import type { SnapshotProtocol } from '../anchored/lib/model.ts';
+import { farmResearch } from './farm-research.ts';
 
 type Playbook = {
   inspect: string;
@@ -92,6 +93,7 @@ export function farmPlan(row: SnapshotProtocol) {
   const name = row.name.trim().slice(0, 100);
   const category = row.category ?? 'Unclassified';
   const guide = playbook(category);
+  const researched = farmResearch(row);
   const chains = row.chains.map(chain => chain.trim()).filter(Boolean);
   const deployment = chains.length
     ? 'Recorded networks: ' + chains.slice(0, 3).join(', ').slice(0, 105) + (chains.length > 3 ? ' and others' : '')
@@ -115,7 +117,13 @@ export function farmPlan(row: SnapshotProtocol) {
     continue_when: continueWhen,
     stop_when: stopWhen,
     exit_condition: guide.exit + '.',
-    steps: [
+    research: researched ? {
+      checked_on: researched.checked_on,
+      status: researched.status,
+      note: researched.note,
+      sources: researched.sources,
+    } : null,
+    steps: researched?.steps ?? [
       firstStep + ' ' + deployment + '. Cost: $0 for research. Time: 15–30 minutes.',
       'For ' + name + ', verify whether official documentation lists a task or points program. ' + continueWhen
         + ' Cost: $0 for verification. Time: 10–15 minutes.',

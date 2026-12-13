@@ -23,3 +23,5 @@ rollout-*.jsonl
 .DS_Store
 Thumbs.db
 *.tsbuildinfo
+
+/node_modules/

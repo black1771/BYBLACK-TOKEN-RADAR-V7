@@ -7,6 +7,7 @@
     live: 'Market cap recorded',
     'token-recorded': 'Token identified',
     'threshold-review': 'Threshold review',
+    token_conflict: 'Token-record conflict',
     excluded: 'Excluded',
   };
 
@@ -23,10 +24,16 @@
     const previous = el('button', { type: 'button', class: 'button', text: 'Previous page' });
     const next = el('button', { type: 'button', class: 'button', text: 'Next page' });
     const threshold = data.discovery.filter(row => row.status === 'threshold-review').length;
+    const earlyPool = data.discovery.filter(row => row.early_selection);
+    const earlyLimit = earlyPool[0]?.early_selection.limit ?? 0;
+    const earlySelected = earlyPool.filter(row => row.early_selection.selected).length;
+    const cutoffTvl = earlyPool[0]?.early_selection.cutoff_tvl_usd ?? null;
     function render() {
       const terms = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
       const rows = data.discovery.filter(row => {
-        if (filter.value && filter.value !== row.status) return false;
+        if (filter.value === 'token_conflict') {
+          if (row.token_evidence_review?.status !== 'token-record conflict') return false;
+        } else if (filter.value && filter.value !== row.status) return false;
         const index = [row.name, row.slug, row.category, ...row.chains].join(' ').toLowerCase();
         return terms.every(term => index.includes(term));
       });
@@ -42,11 +49,25 @@
           el('span', { class: 'eyebrow', text: statuses[row.status] }),
           el('h3', { text: row.name }),
           el('p', { class: 'sub', text: [row.category || 'Unclassified', usd(row.tvl_usd), ...row.chains].join(' · ') }),
+          row.early_selection ? el('p', { class: 'sub', text:
+            'Early pool #' + row.early_selection.pool_position + ' of ' + row.early_selection.pool_size +
+            ' by TVL; top ' + row.early_selection.limit + ' selected, cutoff ' +
+            usd(row.early_selection.cutoff_tvl_usd) + '. ' +
+            (row.early_selection.selected ? 'Included in the early radar.' : 'Outside the selection cap.')
+          }) : null,
           row.rank === null ? null : el('button', { type: 'button', class: 'button text-button', text: 'Open rank #' + row.rank, onclick: () => open(row.slug) })
         ),
         el('div', null,
           el('p', { text: row.reason }),
           el('p', { class: 'sub', text: row.token_record }),
+          row.token_evidence_review ? el('div', { class: row.token_evidence_review.status === 'token-record conflict' ? 'research-conflict' : 'research-note' },
+            el('p', { text: row.token_evidence_review.note + ' Checked ' + row.token_evidence_review.checked_on + '.' }),
+            row.token_evidence_review.sources.map(source => el('p', { class: 'sub' },
+              el('a', { href: source.url, target: '_blank', rel: 'noopener noreferrer', text: source.label }),
+              el('span', { text: ' — ' + source.supports })
+            ))
+          ) : null,
+          row.candidate_review ? el('p', { class: 'review-note', text: row.candidate_review }) : null,
           row.review ? el('p', { class: 'review-note', text: row.review }) : null
         )
       )));
@@ -63,12 +84,16 @@
     return el('section', { class: 'workspace-pane', 'aria-labelledby': 'ledger-heading' },
       el('div', { class: 'pane-head' },
         el('h2', { id: 'ledger-heading', text: 'Candidate decisions' }),
-        el('p', { class: 'sub', text: data.discovery.length + ' snapshot records · ' + threshold + ' reviews above the TVL threshold' })
+        el('p', { class: 'sub', text: data.discovery.length + ' snapshot records · ' + threshold +
+          ' reviews above the TVL threshold · ' + earlyPool.length + ' eligible below-floor candidates · ' +
+          earlySelected + '/' + earlyLimit + ' selected · TVL cut line ' + usd(cutoffTvl)
+        })
       ),
       el('div', { class: 'secondary-controls' },
         el('label', null, 'Search records', search),
         el('label', null, 'Decision', filter),
-        el('button', { type: 'button', class: 'button', text: 'Review threshold exclusions', onclick: () => { filter.value = 'threshold-review'; reset(); } })
+        el('button', { type: 'button', class: 'button', text: 'Review threshold exclusions', onclick: () => { filter.value = 'threshold-review'; reset(); } }),
+        el('button', { type: 'button', class: 'button', text: 'Review token-record conflicts', onclick: () => { filter.value = 'token_conflict'; reset(); } })
       ),
       results,
       el('div', { class: 'pagination' }, previous, count, next)

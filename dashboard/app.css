@@ -57,6 +57,12 @@ a { color: var(--accent); }
 .top-meta span { white-space: nowrap; }
 .lede { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.65fr); gap: var(--step-6); padding: var(--step-6) 0 var(--step-5); }
 .lede p { color: var(--muted); max-width: 62ch; margin-top: var(--step-2); }
+.lede .snapshot-caveat { border-left: 3px solid var(--accent); padding-left: var(--step-3); color: var(--ink); font-size: 0.92rem; }
+.research-note, .research-conflict { padding: var(--step-3); border-radius: 8px; background: var(--surface); }
+.research-conflict { border-left: 3px solid var(--negative); }
+.status-conflict { display: inline-block; margin-top: 4px; color: var(--negative); }
+.research-sources ul { display: grid; gap: var(--step-2); padding-left: var(--step-4); }
+.research-sources li { overflow-wrap: anywhere; }
 .facts { display: grid; gap: var(--step-2); align-content: start; border-left: 1px solid var(--border); padding-left: var(--step-5); }
 .fact { display: flex; align-items: baseline; justify-content: space-between; gap: var(--step-3); }
 .fact b { font-family: var(--font-num); font-size: 15px; font-weight: 500; }
@@ -458,6 +464,11 @@ select:focus-visible {
   .leading-decision { grid-column: auto; }
   .workspace-nav button { flex: 1 1 auto; }
   .ledger-row { gap: .3rem; }
+  .field input, .field select, .secondary-controls input, .secondary-controls select,
+  .scenario-card input, .scenario-card select { min-height: 44px; }
+  .button, .close, .tabs button, .workspace-nav button, .secondary-controls button,
+  .pagination button, .detail-actions .button, th button { min-height: 44px; }
+  .detail { max-height: calc(100dvh - 1rem); }
 }
 @media (max-width: 380px) {
   .scenario-inputs { grid-template-columns: 1fr; }

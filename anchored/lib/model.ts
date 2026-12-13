@@ -102,6 +102,15 @@ export interface BoardRow {
   evidence: Evidence;
 }
 
+/** Audit trail for a below-floor candidate's deterministic position in the early selection pool. */
+export interface EarlySelection {
+  pool_position: number;
+  pool_size: number;
+  limit: number;
+  cutoff_tvl_usd: number | null;
+  selected: boolean;
+}
+
 /** The dashboard's compact view of one row, with farm plans generated in the page. */
 export interface RadarRow {
   base_multiple: number;
@@ -312,6 +321,7 @@ function smartFarmPlan(p: SnapshotProtocol): string[] {
 export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): BoardRow[] {
   const index = bySlug(snapshot.protocols);
   const chosen = new Map<string, SnapshotProtocol>();
+  const watchlist = new Set(snapshot.watchlist);
   // The watchlist is the floor: every slug, even one the snapshot no longer carries (it cannot, but the
   // board's coverage is the gate's row and is never gambled on a missing record).
   for (const slug of snapshot.watchlist) {
@@ -320,15 +330,10 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
   }
   // The early radar: pre-token protocols below the watchlist floor, by TVL, capped. Never a replacement
   // for a watchlist row: a chosen protocol stays chosen.
-  const early = snapshot.protocols
-    .filter((p) => !chosen.has(p.slug) && isRankable(p) && p.tvl_usd < snapshot.floor_usd)
-    .sort((a, b) => b.tvl_usd - a.tvl_usd || compareSlugs(a.slug, b.slug))
-    .slice(0, EARLY_ROWS);
+  const early = earlyCandidatePool(snapshot).slice(0, EARLY_ROWS);
   for (const p of early) chosen.set(p.slug, p);
 
   const comparables = buildComparables(snapshot.protocols, model.base_multiple);
-  const watchlist = new Set(snapshot.watchlist);
-
   const scored = [...chosen.values()].map((p) => {
     const age = ageDays(snapshot.as_of, p.listed_at);
     const evidence = assessEvidence(p, age, comparables(p.category));
@@ -365,6 +370,14 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     watchlist: watchlist.has(s.p.slug),
     evidence: s.evidence,
   }));
+}
+
+/** Eligible below-floor projects, ordered by the same TVL and slug tie-break used by buildBoard. */
+export function earlyCandidatePool(snapshot: Snapshot): SnapshotProtocol[] {
+  const watchlist = new Set(snapshot.watchlist);
+  return snapshot.protocols
+    .filter((p) => !watchlist.has(p.slug) && isRankable(p) && p.tvl_usd < snapshot.floor_usd)
+    .sort((a, b) => b.tvl_usd - a.tvl_usd || compareSlugs(a.slug, b.slug));
 }
 
 const round4 = (n: number): number => Math.round(n * 1e4) / 1e4;

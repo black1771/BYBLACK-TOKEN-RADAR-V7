@@ -6,8 +6,16 @@
 
   var DATA = window.RADAR;
   var app = document.getElementById('board');
-  if (!DATA || !window.RadarQuery || !window.RadarElite || !window.RadarScenario) {
+  if (!DATA || !window.RadarQuery || !window.RadarElite || !window.RadarScenario
+    || !window.RadarValidation || typeof window.RadarValidation.boardIssues !== 'function') {
     app.textContent = 'Dashboard data is unavailable. Generate the output with main.ts and open dashboard/index.html from that output folder.';
+    app.setAttribute('aria-busy', 'false');
+    return;
+  }
+  var integrityIssues = window.RadarValidation.boardIssues(DATA, 195);
+  if (integrityIssues.length) {
+    app.textContent = 'Dashboard data failed integrity checks (' + integrityIssues.length
+      + '). Regenerate the V7 package before using this board.';
     app.setAttribute('aria-busy', 'false');
     return;
   }
@@ -38,7 +46,6 @@
       Object.keys(attrs).forEach(function (k) {
         if (k === 'class') node.className = attrs[k];
         else if (k === 'text') node.textContent = attrs[k];
-        else if (k === 'html') node.innerHTML = attrs[k];
         else if (k.slice(0, 2) === 'on') node.addEventListener(k.slice(2), attrs[k]);
         else if (attrs[k] !== null && attrs[k] !== undefined) node.setAttribute(k, attrs[k]);
       });
@@ -100,7 +107,8 @@
       el('div', null,
         el('p', { class: 'eyebrow', text: DATA.edition }),
         el('h1', { text: 'Token Launch Radar' }),
-        el('p', { text: 'Explore conditional launch values and compare what it would cost to investigate a farm opportunity.' })
+        el('p', { text: 'Explore conditional launch values and compare what it would cost to investigate a farm opportunity.' }),
+        el('p', { class: 'snapshot-caveat', text: 'Candidate status means the snapshot records no token fields. It does not prove that a token does not exist.' })
       ),
       el('div', { class: 'hero-stats' },
         metric('Watchlist covered', DATA.watchlist_size + ' / ' + DATA.watchlist_size),
@@ -111,7 +119,8 @@
         el('div', null,
           el('span', { class: 'eyebrow', text: 'Top conditional valuation' }),
           el('strong', { text: top.name + ' · ' + fmtUsd(top.implied_value_usd) }),
-          el('p', { class: 'sub', text: top.model_evidence.reliability + ' · Campaign unknown' })
+          el('p', { class: 'sub', text: 'Conditional range ' + fmtUsd(top.bear_value_usd) + '–' + fmtUsd(top.bull_value_usd) }),
+          el('p', { class: 'sub', text: top.model_evidence.reliability + ' · Launch probability and campaign eligibility unknown' })
         ),
         el('button', { type: 'button', class: 'button', text: 'Review opportunity', onclick: function () { openDetail(top.slug); } })
       )
@@ -138,7 +147,7 @@
       ['limited_category_peers', 'Fewer than ' + thresholds.minimumCategoryPeers + ' category peers'],
       ['incomplete_snapshot', 'Missing snapshot signals']
     ]);
-    var tabs = [['pre-token', 'Pre-token'], ['live', 'Live token']].map(function ([tab, label]) {
+    var tabs = [['pre-token', 'No token recorded'], ['live', 'Token recorded']].map(function ([tab, label]) {
       return el('button', {
         type: 'button', 'aria-pressed': String(state.tab === tab), 'data-tab': tab, text: label,
         onclick: function () { state.tab = tab; update(); }
@@ -175,7 +184,7 @@
       return el('div', { class: 'panel' }, el('div', { class: 'empty' },
         el('h2', { text: 'No protocol matches that filter' }),
         el('p', { text: 'Clear the search or pick another category to see the board again.' }),
-        el('button', { class: 'button primary', type: 'button', text: 'Clear filters', onclick: function () { state.q = ''; state.category = state.chain = state.scope = state.review = 'all';
+        el('button', { class: 'button primary', type: 'button', text: 'Clear filters', onclick: function () { state = query.clearFilters(state);
           ['q', 'category', 'chain', 'scope', 'review'].forEach(function (id) {
             document.getElementById(id).value = id === 'q' ? '' : 'all';
           });
@@ -209,7 +218,11 @@
         )),
         el('td', { class: 'num' }, el('span', { class: 'risk-score' + (r.review.elevated_risk ? ' risk-elevated' : ''), text: String(r.evidence.risk_score) })),
         el('td', { class: 'num', text: String(r.evidence.confidence_score) }),
-        el('td', null, el('span', { class: 'status', text: r.watchlist ? 'Watchlist' : 'Early radar' }))
+        el('td', null,
+          el('span', { class: 'status', text: r.watchlist ? 'Watchlist' : 'Early radar' }),
+          r.farm.research && r.farm.research.status === 'token-record conflict'
+            ? el('span', { class: 'status status-conflict', text: 'Token evidence conflict' }) : null
+        )
       );
       tbody.appendChild(tr);
     });
@@ -254,7 +267,7 @@
     return el('div', { class: 'panel' },
       el('div', { class: 'table-wrap' },
         el('table', null,
-          el('caption', { class: 'sub', text: 'Token live: these protocols already trade, so their market cap is a fact, not a model. They are set aside from the pre-token ranking.' }),
+          el('caption', { class: 'sub', text: 'A positive market cap is recorded for these protocols. They are shown separately from candidates with no token fields recorded.' }),
           el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Status' }), sortHeader('name', 'Protocol'), sortHeader('tvl', 'TVL'), sortHeader('growth', '7d'), sortHeader('market-cap', 'Market cap'),
             el('th', { scope: 'col', text: 'Coverage' }))),
           tbody
@@ -265,6 +278,7 @@
 
   function modelPanel() {
     var report = DATA.validation;
+    var validation = window.RadarValidation.summarize(report);
     var methods = {
       reference: 'TVL × blended category and market multiple × momentum multiplier × maturity multiplier.',
       'global-multiple': 'TVL × the market median peer multiple.',
@@ -273,7 +287,9 @@
       'robust-size-momentum-age': 'The robust category-adjusted TVL fit × bounded seven-day TVL momentum × a bounded age multiplier.'
     };
     var candidateRows = report.candidates.map(function (candidate) {
-      return el('li', { text: candidate.model + ' · ' + candidate.median_absolute_log_error.toFixed(3) });
+      var factor = window.RadarValidation.errorFactor(candidate.median_absolute_log_error);
+      return el('li', { text: candidate.model + ' · ' + candidate.median_absolute_log_error.toFixed(3)
+        + (factor === null ? '' : ' log error (' + factor.toFixed(2) + '× ratio factor)') });
     });
     return el('section', { class: 'panel model' },
       el('h2', { text: 'Valuation and validation' }),
@@ -282,11 +298,13 @@
       report.nested ? el('div', null,
         el('p', { class: 'sub', text: 'Median absolute log error by candidate (lower is better)' }),
         el('ul', null, candidateRows),
-        el('p', { text: 'Nested evaluation: ' + report.nested.median_absolute_log_error.toFixed(3)
-          + ' log error · reference ' + report.nested.reference_median_absolute_log_error.toFixed(3)
-          + ' · peer range coverage ' + (100 * report.nested.peer_interval_coverage).toFixed(1) + '%.' })
+        el('p', { text: 'Nested holdout: ' + validation.peer_count + ' live peers in ' + validation.family_count
+          + ' linked-token/version groups. Median absolute log error corresponds to a ' + validation.selected_error_factor.toFixed(2)
+          + '× multiplicative ratio factor; reference model: ' + validation.reference_error_factor.toFixed(2)
+          + '×. Peer interval coverage: ' + validation.interval_coverage_percent.toFixed(1) + '%.' }),
+        el('p', { class: 'sub', text: 'Candidate scores above use cross-validation for model selection; nested holdout repeats selection inside each training fold. Both evaluate current peer market caps, not launch outcomes.' })
       ) : el('p', { class: 'sub', text: 'The reference model is used when fewer than ' + report.minimum_families + ' peer groups are available.' }),
-      el('p', { class: 'sub', text: 'Validation holds out live peer groups and measures their current market caps. Pre-token launch outcomes are unavailable. Risk scores summarize snapshot signals on a 0–100 scale.' })
+      el('p', { class: 'sub', text: 'Validation holds out peers whose token market caps are recorded and measures those current market caps. It does not test future launches. Risk scores summarize snapshot signals on a 0–100 scale.' })
     );
   }
 
@@ -313,6 +331,10 @@
     dialog.appendChild(el('section', { class: 'detail-decision' },
       el('h3', { text: 'First farm decision' }),
       el('p', { class: 'eyebrow', text: row.farm.opportunity }),
+      row.farm.research ? el('p', {
+        class: row.farm.research.status === 'token-record conflict' ? 'research-conflict' : 'research-note',
+        text: row.farm.research.note + ' Checked ' + row.farm.research.checked_on + '.'
+      }) : null,
       el('p', { class: 'sub', text: row.farm.opportunity_reason }),
       el('p', { text: row.farm.first_step }),
       el('p', { class: 'sub', text: '15–30 minutes · $0 for research · Mainnet costs and campaign eligibility unknown' }),
@@ -385,6 +407,17 @@
         return el('li', null, el('b', { text: action }), el('span', { class: 'cost', text: tail }));
       }))
     ));
+    if (row.farm.research && row.farm.research.sources.length) {
+      dialog.appendChild(el('section', { class: 'detail-section research-sources' },
+        el('h3', { text: 'Official research sources' }),
+        el('ul', null, row.farm.research.sources.map(function (source) {
+          return el('li', null,
+            el('a', { href: source.url, target: '_blank', rel: 'noopener noreferrer', text: source.label }),
+            el('p', { class: 'sub', text: source.supports })
+          );
+        }))
+      ));
+    }
     if (typeof dialog.showModal === 'function') {
       if (!dialog.open) dialog.showModal();
     } else {

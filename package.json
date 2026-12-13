@@ -7,6 +7,9 @@
     "node": ">=22.18.0"
   },
   "scripts": {
-    "test": "node --test v7/*.test.ts"
+    "test": "tsx --test v7/*.test.ts"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.16"
   }
 }

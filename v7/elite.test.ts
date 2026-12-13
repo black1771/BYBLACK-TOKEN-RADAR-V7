@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { isRankable, type BoardRow, type Snapshot, type SnapshotProtocol } from '../anchored/lib/model.ts';
+import { buildBoard, EARLY_ROWS, isRankable, type BoardRow, type Snapshot, type SnapshotProtocol } from '../anchored/lib/model.ts';
 import { discoveryLedger } from './discovery.ts';
 import { farmPlan } from './farm.ts';
 import { fit, type Peer } from './validation.ts';
@@ -23,7 +23,7 @@ test('candidate accounting preserves mandatory coverage and differentiates thres
     protocol('version', { name: 'Product v2' }),
     protocol('live', { mcap_usd: 5_000_000 }),
     protocol('token-identifier-only', { symbol: 'RECORD' }),
-    protocol('below-cap'),
+    protocol('below-cap', { category: 'CEX' }),
   ];
   const snapshot: Snapshot = {
     as_of: '2026-11-14', source: 'fixture', floor_usd: 50_000_000, protocols, watchlist: ['required'],
@@ -36,7 +36,84 @@ test('candidate accounting preserves mandatory coverage and differentiates thres
   assert.equal(ledger[2]?.rank, null);
   assert.ok(isRankable(protocols[2]!));
   assert.match(ledger[2]?.review ?? '', /receipt/);
+  assert.match(ledger[2]?.candidate_review ?? '', /Review whether this staking/);
+  assert.deepEqual(ledger[1]?.early_selection, {
+    pool_position: 1, pool_size: 1, limit: EARLY_ROWS, cutoff_tvl_usd: 10_000_000, selected: true,
+  });
+  assert.equal(ledger[2]?.early_selection, null);
   assert.ok(ledger.every(row => row.launch_probability === null && row.reason));
+  const conflictSnapshot = {
+    ...snapshot, protocols: [protocol('usdd', { name: 'USDD', category: 'CDP' })], watchlist: [],
+  };
+  const conflict = discoveryLedger(conflictSnapshot, buildBoard(conflictSnapshot));
+  assert.equal(conflict[0]?.token_evidence_review?.status, 'token-record conflict');
+  assert.match(conflict[0]?.token_evidence_review?.note ?? '', /row has no token fields/);
+});
+
+test('early board and discovery ledger share the same stable TVL cutoff and slug tie-break', () => {
+  const candidates = Array.from({ length: EARLY_ROWS + 2 }, (_, index) =>
+    protocol('early-' + String(index).padStart(3, '0')));
+  const required = protocol('required-watchlist', { tvl_usd: 50_000_000 });
+  const snapshot: Snapshot = {
+    as_of: '2026-11-14', source: 'fixture', floor_usd: 50_000_000,
+    protocols: [required, ...candidates].reverse(), watchlist: [required.slug],
+  };
+  const board = buildBoard(snapshot);
+  const ledger = discoveryLedger(snapshot, board);
+  const bySlug = new Map(ledger.map(row => [row.slug, row]));
+  assert.equal(board.length, EARLY_ROWS + 1);
+  assert.deepEqual(bySlug.get('early-159')?.early_selection, {
+    pool_position: EARLY_ROWS, pool_size: EARLY_ROWS + 2, limit: EARLY_ROWS,
+    cutoff_tvl_usd: 10_000_000, selected: true,
+  });
+  assert.deepEqual(bySlug.get('early-160')?.early_selection, {
+    pool_position: EARLY_ROWS + 1, pool_size: EARLY_ROWS + 2, limit: EARLY_ROWS,
+    cutoff_tvl_usd: 10_000_000, selected: false,
+  });
+  assert.match(bySlug.get('early-160')?.reason ?? '', /position 161.*top 160/);
+  assert.equal(bySlug.get('early-161')?.early_selection?.selected, false);
+});
+
+test('early candidates retain below-watchlist subjects and flag uncertain product relationships', () => {
+  const reviewCandidates = [
+    protocol('liquid-staking', { category: 'Liquid Staking' }),
+    protocol('liquid-restaking', { category: 'Liquid Restaking' }),
+    protocol('restaked-btc', { name: 'Bitcoin product', category: 'Restaked BTC' }),
+    protocol('staking-product', { name: 'Example Staking' }),
+    protocol('exchange-prefix', { name: 'Binance Alpha Pools' }),
+  ];
+  assert.ok(reviewCandidates.every(row => isRankable(row)));
+  assert.ok(reviewCandidates.every(row => {
+    const snapshot: Snapshot = {
+      as_of: '2026-11-14', source: 'fixture', floor_usd: 50_000_000,
+      protocols: [row], watchlist: [],
+    };
+    return discoveryLedger(snapshot, buildBoard(snapshot)).at(0)?.candidate_review;
+  }));
+  assert.ok(!isRankable(protocol('wrapped-product', { name: 'Coinbase Wrapped Something' })));
+  assert.ok(isRankable(protocol('independent-lending')));
+  // The mandatory watchlist is still retained by buildBoard independently of early filters.
+  assert.ok(isRankable(protocol('ordinary-pool')));
+});
+
+test('discovery rejects duplicate identities, duplicate ranks and unselected board rows', () => {
+  const required = protocol('required', { tvl_usd: 50_000_000 });
+  const candidates = Array.from({ length: EARLY_ROWS + 1 }, (_, index) =>
+    protocol('early-' + String(index).padStart(3, '0')));
+  const snapshot: Snapshot = {
+    as_of: '2026-11-14', source: 'fixture', floor_usd: 50_000_000,
+    protocols: [required, ...candidates], watchlist: [required.slug],
+  };
+  const board = buildBoard(snapshot);
+
+  assert.throws(() => discoveryLedger({ ...snapshot, protocols: [...snapshot.protocols, required] }, board), /repeats protocol required/);
+  assert.throws(() => discoveryLedger({ ...snapshot, watchlist: [required.slug, required.slug] }, board), /repeats a watchlist slug/);
+  assert.throws(() => discoveryLedger(snapshot, [...board, board[0]!]), /repeats protocol/);
+  assert.throws(() => discoveryLedger(snapshot, board.map(row => ({ ...row, rank: 1 }))), /repeats rank/);
+  assert.throws(() => discoveryLedger(snapshot, board.slice(0, -1)), /expected 161.*missing/);
+  assert.throws(() => discoveryLedger(snapshot, [...board, {
+    ...candidates[EARLY_ROWS]!, rank: board.length + 1,
+  } as BoardRow]), /ranks unselected protocol early-160/);
 });
 
 test('farm paths use recorded networks and articulate differentiated exit conditions', () => {
@@ -52,6 +129,36 @@ test('farm paths use recorded networks and articulate differentiated exit condit
     assert.equal(plan.campaign_status, 'unknown');
     assert.ok(plan.steps.every(step => step.length >= 20 && step.length <= 600 && /Cost:.+Time:/.test(step)));
   }
+});
+
+test('researched farm plans give protocol-specific actions and disclose snapshot conflicts', () => {
+  const steakhouse = farmPlan(protocol('steakhouse-financial', { name: 'Steakhouse Financial', category: 'Risk Curators' }));
+  const veda = farmPlan(protocol('veda', { name: 'Veda', category: 'Onchain Capital Allocator' }));
+  const usdd = farmPlan(protocol('usdd', { name: 'USDD', category: 'CDP' }));
+  const bittensor = farmPlan(protocol('bittensor-dtao', { name: 'Bittensor dTAO', category: 'Dexs' }));
+
+  assert.ok(steakhouse.research);
+  assert.ok(veda.research);
+  assert.ok(usdd.research);
+  assert.ok(bittensor.research);
+  assert.match(steakhouse.steps[0]!, /owner, timelock, guardian and veto/);
+  assert.match(veda.steps[1]!, /vault-share token address/);
+  assert.match(veda.research.note, /receipt tokens/);
+  assert.equal(usdd.research.status, 'token-record conflict');
+  assert.match(usdd.research.note, /identity\/data conflict/);
+  assert.equal(bittensor.research.status, 'token-record conflict');
+  assert.match(bittensor.research.note, /subnet alpha tokens/);
+  for (const plan of [steakhouse, veda, usdd, bittensor]) {
+    assert.ok(plan.research);
+    assert.equal(plan.research.checked_on, '2026-12-12');
+    assert.ok(plan.research.sources.every(source =>
+      source.url.startsWith('https://') && source.label.length > 8 && source.supports.length > 30));
+    assert.ok(plan.steps.every(step => /Cost: \$0\. Time:/.test(step) && step.length <= 600));
+  }
+  assert.match(steakhouse.research.sources[0]!.supports, /7-day action timelock/);
+  assert.match(veda.research.sources[1]!.supports, /interests in vault assets/);
+  assert.match(usdd.research.sources[0]!.supports, /minting, payback and collateral withdrawal/);
+  assert.match(bittensor.research.sources[0]!.supports, /dTAO upgrade/);
 });
 
 test('model explanation multiplies to the unchanged fitted value and distinguishes unknown age', () => {

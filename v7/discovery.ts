@@ -1,4 +1,5 @@
-import { isPreToken, isRankable, type BoardRow, type Snapshot, type SnapshotProtocol } from '../anchored/lib/model.ts';
+import { EARLY_ROWS, earlyCandidatePool, isPreToken, isRankable, type BoardRow, type EarlySelection, type Snapshot, type SnapshotProtocol } from '../anchored/lib/model.ts';
+import { farmResearch } from './farm-research.ts';
 
 function tokenRecord(protocol: SnapshotProtocol) {
   const fields = [
@@ -18,6 +19,19 @@ function exclusion(protocol: SnapshotProtocol): string {
   return 'Matches a linked-product exclusion in the V7 candidate policy.';
 }
 
+function candidateReview(protocol: SnapshotProtocol): string | null {
+  if (/staking|restaked|wrapper/i.test(protocol.category ?? '')) {
+    return 'Review whether this staking or wrapper product has an independent token or belongs to a parent protocol.';
+  }
+  if (/\bstaking\b/i.test(protocol.name)) {
+    return 'Name suggests a staking product; verify its parent and token relationship before treating it as an independent launch candidate.';
+  }
+  if (/^(Binance|Coinbase|Bybit|Kraken|Bitget|OKX|Bitfinex|Gemini)(?:\b|[-\s])/i.test(protocol.name)) {
+    return 'Exchange-branded name; verify whether this is a standalone protocol or an exchange-linked product.';
+  }
+  return null;
+}
+
 function reviewReason(protocol: SnapshotProtocol): string {
   const category = protocol.category ?? '';
   if (/staking|restaked|wrapper/i.test(category)) return 'Product category suggests a receipt, wrapper or underlying token relationship.';
@@ -29,13 +43,66 @@ function reviewReason(protocol: SnapshotProtocol): string {
 }
 
 export function discoveryLedger(snapshot: Snapshot, board: BoardRow[]) {
-  const ranks = new Map(board.map(row => [row.slug, row.rank]));
+  const protocols = new Map<string, SnapshotProtocol>();
+  for (const protocol of snapshot.protocols) {
+    if (protocols.has(protocol.slug)) throw new Error(`discovery snapshot repeats protocol ${protocol.slug}`);
+    protocols.set(protocol.slug, protocol);
+  }
+
   const watchlist = new Set(snapshot.watchlist);
+  if (watchlist.size !== snapshot.watchlist.length) throw new Error('discovery snapshot repeats a watchlist slug');
+  for (const slug of watchlist) {
+    if (!protocols.has(slug)) throw new Error(`discovery watchlist names unknown protocol ${slug}`);
+  }
+
+  const earlyPool = earlyCandidatePool(snapshot);
+  const earlyPositions = new Map(earlyPool.map((protocol, index) => [protocol.slug, index + 1]));
+  const selected = new Set(earlyPool.slice(0, EARLY_ROWS).map(protocol => protocol.slug));
+  const expectedBoard = new Set([...watchlist, ...selected]);
+  const ranks = new Map<string, number>();
+  const seenRanks = new Set<number>();
+  for (const row of board) {
+    if (!protocols.has(row.slug)) throw new Error(`discovery board names unknown protocol ${row.slug}`);
+    if (ranks.has(row.slug)) throw new Error(`discovery board repeats protocol ${row.slug}`);
+    if (!Number.isSafeInteger(row.rank) || row.rank < 1 || row.rank > board.length) {
+      throw new Error(`discovery board has invalid rank ${row.rank} for ${row.slug}`);
+    }
+    if (seenRanks.has(row.rank)) throw new Error(`discovery board repeats rank ${row.rank}`);
+    if (!expectedBoard.has(row.slug)) throw new Error(`discovery board ranks unselected protocol ${row.slug}`);
+    ranks.set(row.slug, row.rank);
+    seenRanks.add(row.rank);
+  }
+  if (board.length !== expectedBoard.size) {
+    const missing = [...expectedBoard].filter(slug => !ranks.has(slug));
+    throw new Error(`discovery board has ${board.length} rows; expected ${expectedBoard.size}${missing.length ? ` (missing ${missing.slice(0, 5).join(', ')})` : ''}`);
+  }
+  for (let rank = 1; rank <= board.length; rank++) {
+    if (!seenRanks.has(rank)) throw new Error(`discovery board is missing rank ${rank}`);
+  }
+
+  const cutoffTvl = earlyPool[Math.min(EARLY_ROWS, earlyPool.length) - 1]?.tvl_usd ?? null;
   return snapshot.protocols.map(protocol => {
     const rank = ranks.get(protocol.slug) ?? null;
+    const poolPosition = earlyPositions.get(protocol.slug);
+    const earlySelection: EarlySelection | null = poolPosition === undefined ? null : {
+      pool_position: poolPosition,
+      pool_size: earlyPool.length,
+      limit: EARLY_ROWS,
+      cutoff_tvl_usd: cutoffTvl,
+      selected: poolPosition <= EARLY_ROWS,
+    };
+    const research = farmResearch(protocol);
     const entry = {
       slug: protocol.slug, name: protocol.name, category: protocol.category, tvl_usd: protocol.tvl_usd,
       chains: protocol.chains, rank, token_record: tokenRecord(protocol),
+      early_selection: earlySelection,
+      candidate_review: candidateReview(protocol),
+      token_evidence_review: research ? {
+        checked_on: research.checked_on,
+        status: research.status,
+        note: research.note,
+        sources: research.sources,
+      } : null,
       launch_probability: null,
     };
     if (watchlist.has(entry.slug)) {
@@ -61,6 +128,10 @@ export function discoveryLedger(snapshot: Snapshot, board: BoardRow[]) {
         review: reviewReason(protocol),
       };
     }
-    return { ...entry, status: 'excluded', reason: 'Passed eligibility but fell outside the early TVL selection limit.', review: null };
+    return {
+      ...entry, status: 'excluded',
+      reason: `Eligible early pool position ${poolPosition} is outside the top ${EARLY_ROWS} by TVL (slug breaks ties).`,
+      review: null,
+    };
   });
 }

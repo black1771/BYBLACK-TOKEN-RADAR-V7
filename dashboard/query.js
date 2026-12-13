@@ -43,23 +43,35 @@
   }
 
   function filter(rows, state) {
-    const terms = state.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const query = typeof state.q === 'string' ? state.q : '';
+    const category = state.category || 'all';
+    const chain = state.chain || 'all';
+    const scope = state.scope || 'all';
+    const review = state.review || 'all';
+    const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
     return rows.filter((row) => {
-      if (state.category !== 'all' && (row.category || 'Other') !== state.category) return false;
-      if (state.chain !== 'all' && !row.chains.includes(state.chain)) return false;
-      if (state.scope === 'watchlist' && !row.watchlist) return false;
-      if (state.scope === 'early' && row.watchlist) return false;
-      if (state.review && state.review !== 'all' && !row.review?.[state.review]) return false;
+      if (!row || typeof row !== 'object') return false;
+      if (category !== 'all' && (row.category || 'Other') !== category) return false;
+      const chains = Array.isArray(row.chains) ? row.chains.filter((item) => typeof item === 'string') : [];
+      if (chain !== 'all' && !chains.includes(chain)) return false;
+      if (scope === 'watchlist' && !row.watchlist) return false;
+      if (scope === 'early' && row.watchlist) return false;
+      if (review !== 'all' && !row.review?.[review]) return false;
       if (!terms.length) return true;
-      const searchable = [row.name, row.slug, row.category, ...row.chains].join(' ').toLowerCase();
+      const searchable = [row.name, row.slug, row.category, ...chains]
+        .filter((value) => typeof value === 'string').join(' ').toLowerCase();
       return terms.every((term) => searchable.includes(term));
     });
+  }
+
+  function clearFilters(state) {
+    return { ...state, q: '', category: 'all', chain: 'all', scope: 'all', review: 'all' };
   }
 
   const values = {
     rank: (row) => row.rank,
     implied: (row) => row.implied_value_usd,
-    name: (row) => row.name.toLowerCase(),
+    name: (row) => typeof row.name === 'string' ? row.name.toLowerCase() : null,
     tvl: (row) => row.tvl_usd,
     growth: (row) => row.change_7d,
     age: (row) => row.age_days,
@@ -70,18 +82,29 @@
 
   function sort(rows, key, direction) {
     const value = values[key] ?? values.rank;
-    const compareRank = (left, right) => (left.rank ?? Infinity) - (right.rank ?? Infinity)
-    || (left.slug < right.slug ? -1 : left.slug > right.slug ? 1 : 0);
+    const dir = direction === -1 ? -1 : 1;
+    const textSort = key === 'name';
+    const validValue = (candidate) => candidate == null
+      || (textSort ? typeof candidate !== 'string' : typeof candidate !== 'number' || !Number.isFinite(candidate))
+      ? null : candidate;
+    const compareText = (left, right) => left < right ? -1 : left > right ? 1 : 0;
+    const compareRank = (left, right) => {
+      const a = Number.isFinite(left.rank) ? left.rank : null;
+      const b = Number.isFinite(right.rank) ? right.rank : null;
+      if (a == null) return b == null ? compareText(left.slug || '', right.slug || '') : 1;
+      if (b == null) return -1;
+      return compareText(a, b) || compareText(left.slug || '', right.slug || '');
+    };
     return rows.slice().sort((left, right) => {
-      const a = value(left);
-      const b = value(right);
+      const a = validValue(value(left));
+      const b = validValue(value(right));
       if (a == null) return b == null ? compareRank(left, right) : 1;
       if (b == null) return -1;
-      if (a < b) return -direction;
-      if (a > b) return direction;
+      if (a < b) return -dir;
+      if (a > b) return dir;
       return compareRank(left, right);
     });
   }
 
-  window.RadarQuery = { read, write, filter, sort };
+  window.RadarQuery = { read, write, filter, clearFilters, sort };
 })();
